@@ -21,9 +21,8 @@ from hololinked.client.abstractions import (
 )
 from hololinked.client.exceptions import raise_local_exception
 from hololinked.constants import Operations
-from hololinked.core import Thing
-from hololinked.metadata.td.forms import Form
-from hololinked.metadata.td.interaction_affordance import (
+from hololinked.metadata.wot.forms import Form
+from hololinked.metadata.wot.interaction_affordance import (
     ActionAffordance,
     EventAffordance,
     PropertyAffordance,
@@ -111,10 +110,7 @@ class HTTPConsumedAffordanceMixin:
         ValueError
             If the content type of the response is not supported
         """
-        is_success = (
-            response.status_code >= 200 and response.status_code < 300
-            or response.status_code == 304
-        )
+        is_success = response.status_code >= 200 and response.status_code < 300 or response.status_code == 304
 
         if not is_success and not raise_exception:
             response.raise_for_status()
@@ -126,9 +122,7 @@ class HTTPConsumedAffordanceMixin:
             return
 
         givenContentType = response.headers.get("Content-Type", None)
-        serializer = Serializers.content_types.get(
-            givenContentType or form.contentType or "application/json"
-        )
+        serializer = Serializers.content_types.get(givenContentType or form.contentType or "application/json")
 
         if serializer is None:
             if not is_success:
