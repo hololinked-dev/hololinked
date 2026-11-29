@@ -181,11 +181,14 @@ class Metadata(BaseModel):
                     elif unimplemented_allowed and not affordance.has_starting_value():
                         # nothing to store a first value from, reads and writes wait for a registered handler
                         placeholder = UnhandledProperty(name)
-                        descriptors[name] = affordance.to_descriptor(
-                            fget=placeholder,
-                            fset=None if affordance.readOnly else placeholder,
-                            validator=validator,
+                        descriptor = cast(
+                            Property,
+                            affordance.to_descriptor(fget=placeholder, fset=placeholder, validator=validator),
                         )
+                        if descriptor.readonly or descriptor.constant:
+                            # writes are rejected by the descriptor itself, a setter would never be reached
+                            descriptor.fset = None
+                        descriptors[name] = descriptor
                     else:
                         # the value is stored on the Thing as an internal attribute.
                         # TODO, slightly misleading, how will the impl access it?
@@ -630,6 +633,14 @@ class PropertyMetadata(InteractionMetadata):
     @classmethod
     def from_descriptor(cls, property: Property, owner: Thing | ThingMeta) -> PropertyMetadata:  # noqa: D102 # ty: ignore[invalid-method-override]
         raise NotImplementedError
+
+    def has_starting_value(self) -> bool:
+        """
+        Whether a value stored on the `Thing` can be initialised from this metadata.
+
+        Decides if a property produced without an implementation keeps a stored value or waits for a handler.
+        """
+        raise NotImplementedError("Implement has_starting_value() in subclass")
 
 
 class ActionMetadata(InteractionMetadata):
