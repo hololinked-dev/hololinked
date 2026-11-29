@@ -396,7 +396,7 @@ Expose your `Thing` by binding the model to the class, in a protocol of your cho
 from hololinked.metadata.td import ThingModel
 from dc_power_supply import DCPowerSupply
 
-thing_model = ThingModel.from_file("dcpowersupply.yaml")  # needs pip install hololinked[yaml]
+thing_model = ThingModel.from_file("dcpowersupply.yaml")  # needs pip install pyyaml
 # thing_model = ThingModel.from_file("dcpowersupply.json")
 dc_power_supply = thing_model.produce(impl=DCPowerSupply(address="COM10"), id="dc-power-supply")
 
