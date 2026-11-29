@@ -20,7 +20,11 @@ from hololinked.config import global_config
 from hololinked.constants import JSON
 from hololinked.core.exceptions import StateMachineError
 from hololinked.core.interfaces.metadata import ActionMetadata
-from hololinked.core.utils import get_input_model_from_signature, get_return_type_from_signature
+from hololinked.core.utils import (
+    check_input_signature,
+    get_input_model_from_signature,
+    get_return_type_from_signature,
+)
 from hololinked.utils import (
     has_async_def,
     isclassmethod,
@@ -138,6 +142,47 @@ class Action:
             self._schema_validator = SchemaValidators.for_schema(self.argument_schema)(self.argument_schema)
         return self._schema_validator
 
+    def set_handler(self, handler: Callable, override: bool = False) -> None:
+        """
+        Register the function invoked for this action, used by the API-first approach.
+
+        The handler is called with the action input only, without the `Thing` instance, and may be sync or async.
+        Its parameters are checked against the action input when registered, not on first call.
+
+        Parameters
+        ----------
+        handler: Callable
+            sync or async function taking the action input
+        override: bool
+            replace a handler or implementation already present, otherwise only the placeholder is replaced
+
+        Raises
+        ------
+        TypeError
+            if `handler` is not callable
+        ValueError
+            if the action is already implemented and `override` is `False`
+        InputSignatureError
+            if the parameters of `handler` do not match the action input
+        """
+        if not callable(handler):
+            raise TypeError(f"handler of action {self.name!r} must be callable, given type {type(handler)}")
+        current = self.delegate
+        if not (isinstance(current, ActionHandler) and current.unhandled) and not override:
+            raise ValueError(f"action {self.name!r} already has a handler, pass override=True to replace it")
+        if isinstance(current, ActionHandler):
+            input_schema = current.input_schema
+        else:
+            # implemented by an object, the TD input is rebuilt from the descriptor
+            input_schema = self.to_metadata().json().get("input")
+        new = ActionHandler(handler, self.name, input_schema=input_schema)
+        if input_schema:
+            check_input_signature(new, input_schema)
+        # obj, delegate and iscoroutine change together, __get__ picks the bound action type from iscoroutine
+        self.obj = new
+        self.delegate = new
+        self.iscoroutine = iscoroutinefunction(handler)
+
     def to_metadata(self, owner_inst: Thing | ThingMeta | None = None, format: str = "wot") -> ActionMetadata:
         """
         Generates a `ActionAffordance` TD fragment for this Action.
@@ -233,6 +278,23 @@ class BoundAction:
     def name(self) -> str:
         """Name of the action."""
         return self.action.name
+
+    def set_handler(self, handler: Callable, override: bool = False) -> None:
+        """
+        Register the function invoked for this action on its descriptor, see `Action.set_handler()`.
+
+        This bound object keeps its sync or async type, access the action again from the `Thing` to call
+        a handler of the other kind.
+
+        Parameters
+        ----------
+        handler: Callable
+            sync or async function taking the action input
+        override: bool
+            replace a handler or implementation already present
+        """
+        self.action.set_handler(handler, override=override)
+        self.obj = self.action.obj
 
     def __call__(self, *args, **kwargs):
         raise NotImplementedError("call must be implemented by subclass")
@@ -412,9 +474,15 @@ class ActionHandler(ActionDelegate):
     regardless of its real parameters, so the function itself is returned instead.
     """
 
-    __slots__ = ("unhandled",)
+    __slots__ = ("input_schema", "unhandled")
 
-    def __init__(self, func: Callable, name: str, unhandled: bool = False) -> None:
+    def __init__(
+        self,
+        func: Callable,
+        name: str,
+        input_schema: dict[str, Any] | None = None,
+        unhandled: bool = False,
+    ) -> None:
         """
         Initialize the handler.
 
@@ -424,11 +492,14 @@ class ActionHandler(ActionDelegate):
             the function invoked for the action, called with the action input only, without the `Thing` instance
         name: str
             name of the action
+        input_schema: dict[str, Any] | None
+            the input DataSchema of the action, kept so later registrations are checked against the same input
         unhandled: bool
             whether `func` is the placeholder installed until a real handler is registered
         """
         # no implementation object, the function is already bound to whatever state it needs
         super().__init__(impl=None, member_name=name, delegate=func, bound=True)
+        self.input_schema = input_schema
         self.unhandled = unhandled
 
     @property
@@ -470,7 +541,7 @@ class ActionHandler(ActionDelegate):
             parameters = [Parameter("value", Parameter.POSITIONAL_OR_KEYWORD)]
         unhandled.__signature__ = Signature(parameters)  # ty: ignore[unresolved-attribute]
         unhandled.__name__ = f"{name}_unhandled"
-        return cls(unhandled, name, unhandled=True)
+        return cls(unhandled, name, input_schema=input_schema, unhandled=True)
 
     def __repr__(self) -> str:
         state = "unhandled" if self.unhandled else getattr(self.delegate, "__name__", repr(self.delegate))
