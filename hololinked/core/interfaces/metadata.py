@@ -106,7 +106,9 @@ class Metadata(BaseModel):
         model: Metadata
             the Device Description Language
         impl: Any
-            the object implementing it, its members are looked up statically
+            the object implementing it, its members are looked up statically. `None` for the API-first approach,
+            where handlers are registered on the produced `Thing` afterwards, interactions without a stored value
+            then get placeholders that raise `NotImplementedError` until a handler is registered.
         member_names_map: Mapping[str, str], optional
             interaction name mapped to the member implementing it, when the two differ
         allow_extra: bool
@@ -131,9 +133,9 @@ class Metadata(BaseModel):
         ConformanceError
             listing every problem found
         """  # noqa: DOC501 - the TypeErrors raised below are collected as problems
-        from hololinked.core.actions import Action, ActionDelegate
+        from hololinked.core.actions import Action, ActionDelegate, ActionHandler
         from hololinked.core.events import Event, EventDelegate
-        from hololinked.core.property import Property, PropertyDelegate
+        from hololinked.core.property import Property, PropertyDelegate, UnhandledProperty
         from hololinked.core.thing import Thing
         from hololinked.core.utils import is_unbound_action_delegate, is_unbound_property_delegate
 
@@ -141,6 +143,9 @@ class Metadata(BaseModel):
         property_impl = kwargs.get("property_impl")
         action_impl = kwargs.get("action_impl")
         dynamic_attributes = kwargs.get("dynamic_attributes", False)
+        # API-first: without an implementation object, handlers are registered on the produced Thing afterwards,
+        # so missing ones become placeholders that fail on use instead of conformance errors
+        unimplemented_allowed = impl is None
         interaction_names = {*model.properties, *model.actions, *model.events}
         problems = [
             f"member_names maps {name!r}, which is not in the Device Description Language"
@@ -171,6 +176,14 @@ class Metadata(BaseModel):
                         # resolved on the object at access time, e.g. members loaded by a __getattr__
                         descriptors[name] = affordance.to_descriptor(
                             delegate=PropertyDelegate(impl, member_name),
+                            validator=validator,
+                        )
+                    elif unimplemented_allowed and not affordance.has_starting_value():
+                        # nothing to store a first value from, reads and writes wait for a registered handler
+                        placeholder = UnhandledProperty(name)
+                        descriptors[name] = affordance.to_descriptor(
+                            fget=placeholder,
+                            fset=None if affordance.readOnly else placeholder,
                             validator=validator,
                         )
                     else:
@@ -229,8 +242,13 @@ class Metadata(BaseModel):
                     if impl_member is None:
                         continue
                 if impl_member is None:
-                    # this if condition differs from properties, as actions must have a handler
-                    raise TypeError("has no handler")
+                    if not unimplemented_allowed:
+                        # this if condition differs from properties, as actions must have a handler
+                        raise TypeError("has no handler")
+                    # the placeholder is shaped like the input, so it passes the same signature check
+                    placeholder = ActionHandler.placeholder(name, getattr(affordance, "input", None))
+                    descriptors[name] = affordance.to_descriptor(placeholder, validator=validator)
+                    continue
                 is_custom_action_impl_type = action_impl is not None and isinstance(impl_member, action_impl)
                 if not is_custom_action_impl_type and not (
                     inspect.isfunction(impl_member)
@@ -283,7 +301,10 @@ class Metadata(BaseModel):
         for name, descriptor in descriptors.items():
             if isinstance(descriptor, Event):
                 descriptor.delegate = EventDelegate(impl, name)
-                setattr(impl, member_names_map.get(name, name), descriptor.delegate)
+                if impl is not None:
+                    # an implementation object reaches its events through this attribute,
+                    # API-first code pushes through thing.events instead
+                    setattr(impl, member_names_map.get(name, name), descriptor.delegate)
         return descriptors
 
     def add_interactions(self) -> None:

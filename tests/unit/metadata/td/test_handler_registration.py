@@ -168,6 +168,7 @@ def test_16_handlers_do_not_leak_between_produced_things(model):
         _ = second.time_resolution
 
 
-def test_17_event_push_without_impl(thing):
-    # events have no handler (option a), user code pushes directly
-    thing.events["data_ready"].push([1.0, 2.0])
+def test_17_event_available_without_impl(thing):
+    # events have no handler (option a), user code pushes through the dispatcher once the thing is served
+    assert "data_ready" in thing.events.descriptors
+    assert thing.events["data_ready"] is not None

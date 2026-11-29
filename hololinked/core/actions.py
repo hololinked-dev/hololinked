@@ -7,7 +7,7 @@ import warnings
 from collections.abc import Callable
 from enum import Enum
 from functools import partial, update_wrapper
-from inspect import getfullargspec, iscoroutinefunction, signature
+from inspect import Parameter, Signature, getfullargspec, iscoroutinefunction, signature
 from types import FunctionType, MethodType
 from typing import TYPE_CHECKING, Any
 
@@ -403,6 +403,80 @@ class ActionDelegate:
         return f"<ActionDelegate({type(self.impl).__name__}.{self.member_name})>"
 
 
+class ActionHandler(ActionDelegate):
+    """
+    Delegates an action call to a plain function registered as its handler, used by the API-first approach.
+
+    `ActionDelegate.handler` resolves through `delegate.__call__`, which for a plain function is a method-wrapper
+    with an opaque `(*args, **kwargs)` signature. Input signature checks would then accept or reject every handler
+    regardless of its real parameters, so the function itself is returned instead.
+    """
+
+    __slots__ = ("unhandled",)
+
+    def __init__(self, func: Callable, name: str, unhandled: bool = False) -> None:
+        """
+        Initialize the handler.
+
+        Parameters
+        ----------
+        func: Callable
+            the function invoked for the action, called with the action input only, without the `Thing` instance
+        name: str
+            name of the action
+        unhandled: bool
+            whether `func` is the placeholder installed until a real handler is registered
+        """
+        # no implementation object, the function is already bound to whatever state it needs
+        super().__init__(impl=None, member_name=name, delegate=func, bound=True)
+        self.unhandled = unhandled
+
+    @property
+    def handler(self) -> Callable:
+        """The registered function, returned as-is so its signature stays inspectable."""
+        return self.delegate
+
+    @classmethod
+    def placeholder(cls, name: str, input_schema: dict[str, Any] | None) -> ActionHandler:
+        """
+        Create a handler that raises until a real one is registered.
+
+        The placeholder carries a signature shaped like the action input, so it passes the same input signature
+        check a real handler must pass when the descriptor is created.
+
+        Parameters
+        ----------
+        name: str
+            name of the action
+        input_schema: dict[str, Any] | None
+            the input DataSchema of the action, `None` if it has no input
+
+        Returns
+        -------
+        ActionHandler
+            a handler marked as `unhandled`
+        """
+
+        def unhandled(*args: Any, **kwargs: Any) -> Any:
+            raise NotImplementedError(f"action {name!r} has no handler, register one with set_handler()")
+
+        if not input_schema:
+            parameters = []
+        elif input_schema.get("type") == "object" or "properties" in input_schema:
+            # object inputs arrive as keyword arguments
+            parameters = [Parameter("kwargs", Parameter.VAR_KEYWORD)]
+        else:
+            # any other input arrives as a single value
+            parameters = [Parameter("value", Parameter.POSITIONAL_OR_KEYWORD)]
+        unhandled.__signature__ = Signature(parameters)  # ty: ignore[unresolved-attribute]
+        unhandled.__name__ = f"{name}_unhandled"
+        return cls(unhandled, name, unhandled=True)
+
+    def __repr__(self) -> str:
+        state = "unhandled" if self.unhandled else getattr(self.delegate, "__name__", repr(self.delegate))
+        return f"<ActionHandler({self.member_name}: {state})>"
+
+
 __action_kw_arguments__ = ["safe", "idempotent", "synchronous", "doc"]
 
 
@@ -586,4 +660,4 @@ def action(
     return inner
 
 
-__all__ = [action.__name__, Action.__name__, ActionDelegate.__name__]
+__all__ = [action.__name__, Action.__name__, ActionDelegate.__name__, ActionHandler.__name__]

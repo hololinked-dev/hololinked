@@ -494,4 +494,43 @@ class PropertyDelegate:
         return f"<PropertyDelegate({type(self.impl).__name__}.{self.member_name})>"
 
 
-__all__ = [Property.__name__, PropertyDelegate.__name__]
+class UnhandledProperty:
+    """
+    Placeholder getter and setter of a property produced from a Thing Model without an implementation.
+
+    Installed so that production succeeds in the API-first approach, where handlers are registered after the `Thing`
+    exists. Any read or write fails with a clear error until `Property.set_handler()` replaces it. Kept as a class,
+    not a function, so registration can recognise it with `isinstance` and allow replacing it without `override`.
+    """
+
+    __slots__ = ("name",)
+
+    def __init__(self, name: str) -> None:
+        """
+        Initialize the placeholder.
+
+        Parameters
+        ----------
+        name: str
+            name of the property, used in the error message
+        """
+        self.name = name
+
+    def __call__(self, *args: Any) -> Any:
+        """
+        Fail the read or write.
+
+        Accepts any positional arguments since it stands in for both `fget(obj)` and `fset(obj, value)`.
+
+        Raises
+        ------
+        NotImplementedError
+            always, the property has no handler yet
+        """
+        raise NotImplementedError(f"property {self.name!r} has no handler, register one with set_handler()")
+
+    def __repr__(self) -> str:
+        return f"<UnhandledProperty({self.name})>"
+
+
+__all__ = [Property.__name__, PropertyDelegate.__name__, UnhandledProperty.__name__]
