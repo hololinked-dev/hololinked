@@ -335,24 +335,29 @@ class ThingDescriptionService:
         if not self.server.config.security_schemes:
             nosec = NoSecurityScheme()
             nosec.build()
-            security.append("nosec")
-            security_definitions["nosec"] = nosec.json()
+            security.append(nosec.name)
+            security_definitions[nosec.name] = nosec.json()
             return
 
         for scheme in self.server.config.security_schemes:
             if isinstance(scheme, (BcryptBasicSecurity, Argon2BasicSecurity)):
                 sec = BasicSecurityScheme()
-                sec.build()
+                sec.build(name=scheme.name, description=scheme.description)
                 security_definitions[scheme.name] = sec.json()
                 security.append(scheme.name)
             if isinstance(scheme, APIKeySecurity):
                 sec = APIKeySecurityScheme()
+                sec.build(name=scheme.name, description=scheme.description)
                 security_definitions[scheme.name] = sec.json()
                 security.append(scheme.name)
             if isinstance(scheme, OIDCSecurity):
-                oidc_sec = OIDCSecurityScheme()
-                oidc_sec.token = f"{scheme.issuer}/protocol/openid-connect/token"
-                security_definitions[scheme.name] = oidc_sec.json()
+                sec = OIDCSecurityScheme()
+                sec.build(
+                    token_url=f"{scheme.issuer}/protocol/openid-connect/token",
+                    name=scheme.name,
+                    description=scheme.description,
+                )
+                security_definitions[scheme.name] = sec.json()
                 security.append(scheme.name)
 
     def add_links(self, TD: dict[str, JSONSerializable]) -> None:
