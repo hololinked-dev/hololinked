@@ -62,10 +62,18 @@ try:
         username: str
         expect_base64: bool
         name: str
+        description: str
 
         _password_hash: bytes = PrivateAttr()
 
-        def __init__(self, username: str, password: str, expect_base64: bool = True, name: str = "") -> None:
+        def __init__(
+            self,
+            username: str,
+            password: str,
+            expect_base64: bool = True,
+            name: str = "",
+            description: str = "HTTP Basic Authentication",
+        ) -> None:
             """
             Initialize the scheme, storing the password as a bcrypt hash.
 
@@ -78,12 +86,15 @@ try:
             expect_base64: bool
                 Whether to expect base64 encoded credentials in the authorization header. Default is True.
             name: str
-                An optional unique name for the security scheme that will be used in TD security definitions.
+                An optional unique name for the security scheme that will be used in metadata definitions.
+            description: str
+                A human readable description of the security scheme used in metadata definitions.
             """
             super().__init__(
                 username=username,
                 expect_base64=expect_base64,
                 name=name or f"bcrypt-basic-{uuid_hex()}",
+                description=description,
             )
             self._password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt())
 
@@ -134,7 +145,14 @@ except ImportError:
         Please install the `bcrypt` library to use Bcrypt password security and see the actual docstrings.
         """
 
-        def __init__(self, username: str, password: str, expect_base64: bool = True, name: str = "") -> None:
+        def __init__(
+            self,
+            username: str,
+            password: str,
+            expect_base64: bool = True,
+            name: str = "",
+            description: str = "HTTP Basic Authentication",
+        ) -> None:
             raise ImportError("bcrypt library is required for BcryptBasicSecurity")
 
 
@@ -161,11 +179,19 @@ try:
         username: str
         expect_base64: bool
         name: str
+        description: str
 
         _password_hash: str = PrivateAttr()
         _ph: argon2.PasswordHasher = PrivateAttr()
 
-        def __init__(self, username: str, password: str, expect_base64: bool = True, name: str = "") -> None:
+        def __init__(
+            self,
+            username: str,
+            password: str,
+            expect_base64: bool = True,
+            name: str = "",
+            description: str = "HTTP Basic Authentication",
+        ) -> None:
             """
             Initialize the scheme, storing the password as an Argon2 hash.
 
@@ -178,12 +204,15 @@ try:
             expect_base64: bool
                 Whether to expect base64 encoded credentials in the authorization header. Default is True.
             name: str
-                An optional unique name for the security scheme that will be used in TD security definitions.
+                An optional unique name for the security scheme that will be used in metadata definitions.
+            description: str
+                A human readable description of the security scheme used in metadata definitions.
             """
             super().__init__(
                 username=username,
                 expect_base64=expect_base64,
                 name=name or f"argon2-basic-{uuid_hex()}",
+                description=description,
             )
             self._ph = argon2.PasswordHasher()
             self._password_hash = self._ph.hash(password)
@@ -238,7 +267,14 @@ except ImportError:
         Please install the `argon2-cffi` library to use Argon2 password security.
         """
 
-        def __init__(self, username: str, password: str, expect_base64: bool = True, name: str = "") -> None:
+        def __init__(
+            self,
+            username: str,
+            password: str,
+            expect_base64: bool = True,
+            name: str = "",
+            description: str = "HTTP Basic Authentication",
+        ) -> None:
             raise ImportError("argon2-cffi library is required for Argon2BasicSecurity")
 
 
@@ -303,24 +339,37 @@ try:
         """
 
         name: str
+        description: str
         file: str
         record: APIKeyRecord | None = None
 
         _ph: argon2.PasswordHasher = PrivateAttr()
 
-        def __init__(self, name: str, file: str = "apikeys.json", hasher: Any = None) -> None:
+        def __init__(
+            self,
+            name: str,
+            file: str = "apikeys.json",
+            hasher: Any = None,
+            description: str = "API Key Authentication",
+        ) -> None:
             """
             Initialize the scheme and load the stored API key for this name, if any.
 
             Parameters
             ----------
             name: str
-                The unique name for the security scheme found in the storage file & in TD security definitions
+                The unique name for the security scheme found in the storage file & in metadata definitions
             file: str
                 The file to load/store the API keys, defaults to 'apikeys.json' in the default secrets directory.
                 You need to overload both `global_config.TEMP_DIR` and this filename to use a different location.
+            description: str
+                A human readable description of the security scheme used in metadata definitions.
             """
-            super().__init__(name=name, file=os.path.join(global_config.TEMP_DIR_SECRETS, file))
+            super().__init__(
+                name=name,
+                description=description,
+                file=os.path.join(global_config.TEMP_DIR_SECRETS, file),
+            )
             self._ph = hasher or argon2.PasswordHasher()
             self.record = None
             self.load()
@@ -482,7 +531,12 @@ except ImportError:
         Please install the `argon2-cffi` library to use API key security and see the actual docstrings.
         """
 
-        def __init__(self, name: str, file: str = "apikeys.json") -> None:
+        def __init__(
+            self,
+            name: str,
+            file: str = "apikeys.json",
+            description: str = "API Key Authentication",
+        ) -> None:
             raise ImportError("argon2-cffi library is required for APIKeySecurity")
 
 
@@ -511,6 +565,7 @@ try:
         """
 
         name: str = "oidc-security"
+        description: str = "OpenID Connect Authentication"
 
         issuer: str
         audience: str | None = None
@@ -540,6 +595,7 @@ try:
                 "scope",
             ],
             name: str = "oidc-security",
+            description: str = "OpenID Connect Authentication",
         ) -> None:
             """
             Initialize the scheme and discover the provider's JWKS endpoint.
@@ -565,6 +621,10 @@ try:
                 List of claim paths to look for roles in the JWT. If not provided, a set of common
                 claim paths will be used, which are `roles`, `role`, `realm_access.roles`, `scp`, `scope`,
                 and `resource_access.{aud}.roles`.
+            name: str
+                A unique name for the security scheme that will be used in metadata definitions.
+            description: str
+                A human readable description of the security scheme used in metadata definitions.
             """
             super().__init__(
                 issuer=issuer,
@@ -574,6 +634,7 @@ try:
                 allowed_roles=allowed_roles,
                 role_claim_paths=role_claim_paths,
                 name=name,
+                description=description,
             )
             # Common role claim locations across providers (Keycloak included).
             # For example, Keycloak uses `realm_access.roles` and `resource_access.{aud}.roles`.
@@ -736,6 +797,8 @@ try:
             oidc_realm: str,
             allowed_roles: list[str] | None = None,
             verify_ssl: bool = True,
+            name: str = "oidc-security",
+            description: str = "OpenID Connect Authentication",
         ) -> None:
             issuer = f"{oidc_server_url.rstrip('/')}/realms/{oidc_realm}"
             super().__init__(
@@ -743,6 +806,8 @@ try:
                 audience=oidc_client_id,
                 verify_ssl=verify_ssl,
                 allowed_roles=allowed_roles,
+                name=name,
+                description=description,
             )
 
 except ImportError:
@@ -763,6 +828,8 @@ except ImportError:
             verify_ssl: bool = True,
             allowed_roles: list[str] | None = None,
             role_claim_paths: list[str] | None = None,
+            name: str = "oidc-security",
+            description: str = "OpenID Connect Authentication",
         ) -> None:
             raise ImportError("PyJWT library is required for OIDCSecurity")
 
@@ -781,5 +848,7 @@ except ImportError:
             oidc_client_secret: str | None = None,
             allowed_roles: list[str] | None = None,
             verify_ssl: bool = True,
+            name: str = "oidc-security",
+            description: str = "OpenID Connect Authentication",
         ) -> None:
             raise ImportError("PyJWT library is required for KeycloakOIDCSecurity")
