@@ -335,15 +335,15 @@ class ThingDescriptionService:
         if not self.server.config.security_schemes:
             nosec = NoSecurityScheme()
             nosec.build()
-            security_definitions["nosec"] = nosec.json()
-            security.append("nosec")
+            security_definitions[nosec.name] = nosec.json()
+            security.append(nosec.name)
             return
 
         for scheme in self.server.config.security_schemes:
             if not isinstance(scheme, APIKeySecurity):
                 continue
             apikey = APIKeySecurityScheme()
-            apikey.build()
+            apikey.build(name=scheme.name, description=scheme.description)
             security_definitions[scheme.name] = apikey.json()
             security.append(scheme.name)
 
