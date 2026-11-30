@@ -22,6 +22,7 @@ from hololinked.metadata.wot.interaction_affordance import (
 )
 from hololinked.metadata.wot.metadata import VersionInfo
 from hololinked.metadata.wot.utils import a_class_name_from_title_string, model_spec_has_extensions
+from hololinked.metadata.utils import load_metadata_file
 
 
 from hololinked.core import Thing  # isort: skip

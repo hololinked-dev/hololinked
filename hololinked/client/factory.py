@@ -25,6 +25,7 @@ from hololinked.client.security import (
 )
 from hololinked.constants import ZMQ_TRANSPORTS
 from hololinked.core import Thing
+from hololinked.metadata.wot.forms import Form
 from hololinked.metadata.wot.interaction_affordance import (
     ActionAffordance,
     EventAffordance,
