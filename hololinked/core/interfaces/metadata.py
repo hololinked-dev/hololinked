@@ -145,7 +145,7 @@ class Metadata(BaseModel):
         dynamic_attributes = kwargs.get("dynamic_attributes", False)
         # API-first: without an implementation object, handlers are registered on the produced Thing afterwards,
         # so missing ones become placeholders that fail on use instead of conformance errors
-        is_funtional_handler = impl is None
+        is_functional_handler = impl is None
         interaction_names = {*model.properties, *model.actions, *model.events}
         problems = [
             f"member_names maps {name!r}, which is not in the Device Description Language"
@@ -178,7 +178,7 @@ class Metadata(BaseModel):
                             delegate=PropertyDelegate(impl, member_name),
                             validator=validator,
                         )
-                    elif is_funtional_handler and not affordance.has_starting_value:
+                    elif is_functional_handler and not affordance.has_starting_value:
                         # nothing to store a first value from, reads and writes wait for a registered handler
                         placeholder = UnhandledProperty(name)
                         descriptor = cast(
