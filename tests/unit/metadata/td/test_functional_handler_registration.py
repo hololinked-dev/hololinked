@@ -172,3 +172,9 @@ def test_17_event_available_without_impl(thing):
     # events have no handler (option a), user code pushes through the dispatcher once the thing is served
     assert "data_ready" in thing.events.descriptors
     assert thing.events["data_ready"] is not None
+
+
+def test_18_unhandled_action_metadata_matches_model(thing):
+    # the placeholder signature must not leak into the generated metadata as a fake input
+    assert thing.actions["stop"].to_metadata().json().get("input") is None
+    assert thing.actions["start_acquisition"].to_metadata().json().get("input") is not None
