@@ -355,6 +355,7 @@ class PropertyAffordance(DataSchema, InteractionAffordance, PropertyMetadata):
         affordance.build_non_compliant_metadata()
         return affordance
 
+    @property
     def has_starting_value(self) -> bool:
         """
         Whether a value stored on the `Thing` can be initialised from this affordance.
@@ -419,7 +420,7 @@ class PropertyAffordance(DataSchema, InteractionAffordance, PropertyMetadata):
             data_schema["oneOf"] = options
         default = affordance.get("default", affordance.get("const"))
         constant = "const" in affordance
-        if fget is None and delegate is None and not self.has_starting_value():
+        if fget is None and delegate is None and not self.has_starting_value:
             raise ValueError(f"property {self.name} needs a default or a null option in its schema")
         if self.writeOnly:
             warnings.warn(
