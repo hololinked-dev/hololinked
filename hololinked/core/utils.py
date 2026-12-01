@@ -371,7 +371,53 @@ class InputSignatureError(TypeError):
         )
 
 
-def check_input_signature(func: Callable, schema: dict[str, Any]) -> None:
+def make_placeholder(kind: str, name: str) -> Callable:
+    """
+    Create the handler installed on an interaction produced without an implementation.
+
+    Used by the API-first approach, so production succeeds before handlers are registered. The placeholder accepts
+    any arguments and always fails, it is marked so `set_handler()` replaces it without `override`.
+
+    Parameters
+    ----------
+    kind: str
+        `"property"` or `"action"`, used in the error message
+    name: str
+        name of the interaction
+
+    Returns
+    -------
+    Callable
+        a function raising `NotImplementedError` on every call
+    """
+
+    def placeholder(*args: Any, **kwargs: Any) -> Any:
+        raise NotImplementedError(f"{kind} {name!r} has no handler, register one with set_handler()")
+
+    placeholder.hololinked_placeholder = True  # ty: ignore[unresolved-attribute]
+    # advertised without parameters, so metadata built from it shows no input, any call still reaches the raise
+    placeholder.__signature__ = inspect.Signature()  # ty: ignore[unresolved-attribute]
+    return placeholder
+
+
+def is_placeholder(func: Any) -> bool:
+    """
+    Whether `func` was created by `make_placeholder()`.
+
+    Parameters
+    ----------
+    func: Any
+        a handler, getter or setter
+
+    Returns
+    -------
+    bool
+        `True` for a placeholder, `False` for anything else
+    """
+    return getattr(func, "hololinked_placeholder", False) is True
+
+
+def check_input_signature(func: Callable, schema: dict[str, Any], isbound: bool = False) -> None:
     """
     Check that the parameters of an action handler match the input DataSchema of the action.
 
@@ -385,6 +431,8 @@ def check_input_signature(func: Callable, schema: dict[str, Any]) -> None:
         the action handler, or the `ActionDelegate` calling a method of another object
     schema: dict[str, Any]
         the input DataSchema
+    isbound: bool
+        whether `func` is called without the instance, like a functional handler, so no `self` is skipped
 
     Raises
     ------
@@ -396,7 +444,10 @@ def check_input_signature(func: Callable, schema: dict[str, Any]) -> None:
     if isinstance(func, ActionDelegate):
         parameters = list(inspect.signature(func.handler).parameters.values())
     else:
-        parameters = list(inspect.signature(func).parameters.values())[1:]
+        parameters = list(inspect.signature(func).parameters.values())
+        if not isbound:
+            # a method receives the instance first, it is not part of the input
+            parameters = parameters[1:]
     parameters = [
         parameter
         for parameter in parameters
@@ -520,6 +571,8 @@ __all__ = [
     "SignatureMismatch",
     "InputSignatureError",
     "check_input_signature",
+    "is_placeholder",
+    "make_placeholder",
     "is_unbound_action_delegate",
     "is_unbound_property_delegate",
 ]

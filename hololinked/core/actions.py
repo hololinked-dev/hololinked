@@ -20,7 +20,12 @@ from hololinked.config import global_config
 from hololinked.constants import JSON
 from hololinked.core.exceptions import StateMachineError
 from hololinked.core.interfaces.metadata import ActionMetadata
-from hololinked.core.utils import get_input_model_from_signature, get_return_type_from_signature
+from hololinked.core.utils import (
+    check_input_signature,
+    get_input_model_from_signature,
+    get_return_type_from_signature,
+    is_placeholder,
+)
 from hololinked.utils import (
     has_async_def,
     isclassmethod,
@@ -48,6 +53,7 @@ class Action:
         "delegate",
         "doc",
         "idempotent",
+        "isbound",
         "isclassmethod",
         "iscoroutine",
         "isparameterized",
@@ -97,6 +103,8 @@ class Action:
         self.return_value_schema = None
         self._schema_validator = None
         self.delegate = None
+        # True when obj is called without the owning instance, like a functional handler
+        self.isbound = False
 
     def __set_name__(self, owner, name):
         self.owner = owner
@@ -138,6 +146,42 @@ class Action:
             self._schema_validator = SchemaValidators.for_schema(self.argument_schema)(self.argument_schema)
         return self._schema_validator
 
+    def set_handler(self, handler: Callable, override: bool = False) -> None:
+        """
+        Register the function invoked for this action, used by the API-first approach.
+
+        The handler is called with the action input only, without the `Thing` instance, and may be sync or async.
+        Its parameters are checked against the action input when registered, not on first call.
+
+        Parameters
+        ----------
+        handler: Callable
+            sync or async function taking the action input
+        override: bool
+            replace a handler or implementation already present, otherwise only the placeholder is replaced
+
+        Raises
+        ------
+        TypeError
+            if `handler` is not callable
+        ValueError
+            if the action is already implemented and `override` is `False`
+        InputSignatureError
+            if the parameters of `handler` do not match the action input
+        """
+        if not callable(handler):
+            raise TypeError(f"handler of action {self.name!r} must be callable, given type {type(handler)}")
+        if not (is_placeholder(self.obj) or override):
+            raise ValueError(f"action {self.name!r} already has a handler, pass override=True to replace it")
+        input_schema = self.to_metadata().json().get("input")
+        if input_schema:
+            check_input_signature(handler, input_schema, isbound=True)
+        # these change together, __get__ picks the bound action type from iscoroutine
+        self.obj = handler
+        self.delegate = None
+        self.isbound = True
+        self.iscoroutine = iscoroutinefunction(handler)
+
     def to_metadata(self, owner_inst: Thing | ThingMeta | None = None, format: str = "wot") -> ActionMetadata:
         """
         Generates a `ActionAffordance` TD fragment for this Action.
@@ -163,7 +207,7 @@ class Action:
 class BoundAction:
     """A bound action, base class for both sync and async methods."""
 
-    obj: FunctionType | MethodType | ActionDelegate
+    obj: FunctionType | MethodType | ActionDelegate | Callable
 
     __slots__ = [
         "action",
@@ -173,7 +217,13 @@ class BoundAction:
         "owner_inst",
     ]
 
-    def __init__(self, obj: FunctionType | MethodType | ActionDelegate, descriptor: Action, owner_inst, owner) -> None:
+    def __init__(
+        self,
+        obj: FunctionType | MethodType | ActionDelegate | Callable,
+        descriptor: Action,
+        owner_inst,
+        owner,
+    ) -> None:
         self.obj = obj
         self.action = descriptor
         self.owner = owner
@@ -233,6 +283,23 @@ class BoundAction:
     def name(self) -> str:
         """Name of the action."""
         return self.action.name
+
+    def set_handler(self, handler: Callable, override: bool = False) -> None:
+        """
+        Register the function invoked for this action on its descriptor, see `Action.set_handler()`.
+
+        This bound object keeps its sync or async type, access the action again from the `Thing` to call
+        a handler of the other kind.
+
+        Parameters
+        ----------
+        handler: Callable
+            sync or async function taking the action input
+        override: bool
+            replace a handler or implementation already present
+        """
+        self.action.set_handler(handler, override=override)
+        self.obj = self.action.obj
 
     def __call__(self, *args, **kwargs):
         raise NotImplementedError("call must be implemented by subclass")
@@ -303,7 +370,7 @@ class BoundSyncAction(BoundAction):
         return self.__call__(*args, **kwargs)
 
     def __call__(self, *args, **kwargs):
-        if self.action.delegate is not None:
+        if self.action.delegate is not None or self.action.isbound:
             return self.obj(*args, **kwargs)
         return self.obj(self.bound_obj, *args, **kwargs)
 
@@ -329,7 +396,7 @@ class BoundAsyncAction(BoundAction):
         return await self.__call__(*args, **kwargs)
 
     async def __call__(self, *args, **kwargs):
-        if self.action.delegate is not None:
+        if self.action.delegate is not None or self.action.isbound:
             return await self.obj(*args, **kwargs)
         return await self.obj(self.bound_obj, *args, **kwargs)
 

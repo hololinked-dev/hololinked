@@ -20,7 +20,7 @@ from hololinked.core.interfaces import (
     InteractionMetadata,
     PropertyMetadata,
 )
-from hololinked.core.utils import check_input_signature
+from hololinked.core.utils import check_input_signature, is_placeholder
 from hololinked.metadata.td.base import WoTSchema
 from hololinked.metadata.td.data_schema import DataSchema
 from hololinked.metadata.td.forms import Form
@@ -355,6 +355,23 @@ class PropertyAffordance(DataSchema, InteractionAffordance, PropertyMetadata):
         affordance.build_non_compliant_metadata()
         return affordance
 
+    @property
+    def has_starting_value(self) -> bool:
+        """
+        Whether a value stored on the `Thing` can be initialised from this affordance.
+
+        True when the affordance gives a `default` or `const`, or allows `null` through a `oneOf` option.
+
+        Returns
+        -------
+        bool
+            `False` if a stored property would have no valid first value and needs a handler instead
+        """
+        affordance = self.json()
+        nullable = any(option.get("type") == "null" for option in affordance.get("oneOf", []))
+        default = affordance.get("default", affordance.get("const"))
+        return default is not None or nullable or "const" in affordance
+
     def to_descriptor(
         self,
         fget: Callable | None = None,
@@ -403,7 +420,7 @@ class PropertyAffordance(DataSchema, InteractionAffordance, PropertyMetadata):
             data_schema["oneOf"] = options
         default = affordance.get("default", affordance.get("const"))
         constant = "const" in affordance
-        if fget is None and delegate is None and default is None and not (nullable or constant):
+        if fget is None and delegate is None and not self.has_starting_value:
             raise ValueError(f"property {self.name} needs a default or a null option in its schema")
         if self.writeOnly:
             warnings.warn(
@@ -533,7 +550,9 @@ class ActionAffordance(InteractionAffordance, ActionMetadata):
         """
         input_schema, _validator = None, None
         if self.input:
-            check_input_signature(obj, self.input)
+            if not is_placeholder(obj):
+                # a placeholder takes any input, the handler replacing it is checked when registered
+                check_input_signature(obj, self.input)
             input_schema, _validator = schema_validator(self.input, f"{self.name}_input", validator)
         output_schema = None
         if self.output:

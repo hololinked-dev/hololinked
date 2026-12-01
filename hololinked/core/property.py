@@ -14,6 +14,7 @@ from hololinked import SchemaValidators
 from hololinked.config import global_config
 from hololinked.core.events import Event, EventDispatcher  # noqa: F401
 from hololinked.core.exceptions import StateMachineError
+from hololinked.core.utils import is_placeholder
 from hololinked.utils import issubklass
 
 
@@ -360,6 +361,54 @@ class Property(Parameter):
         """
         self.fcomparator = func
         return func
+
+    def set_handler(
+        self,
+        fget: Callable | None = None,
+        fset: Callable | None = None,
+        override: bool = False,
+    ) -> None:
+        """
+        Register functions reading and writing the value of this property, used by the API-first approach.
+
+        Handlers are called without the `Thing` instance, as `fget()` and `fset(value)`. Writes are validated
+        against the property schema before `fset` runs.
+
+        Parameters
+        ----------
+        fget: Callable
+            returns the current value
+        fset: Callable, optional
+            receives the validated value, required for writable properties and not accepted for read-only ones
+        override: bool
+            replace a handler or implementation already present, otherwise only a placeholder or a stored value
+            is replaced
+
+        Raises
+        ------
+        TypeError
+            if `fget` is missing, or `fset` does not match whether the property is writable
+        ValueError
+            if the property is already implemented and `override` is `False`
+        """
+        if fget is None:
+            raise TypeError(f"property {self.name!r} needs an fget handler")
+        writable = not (self.readonly or self.constant)
+        if fset is not None and not writable:
+            raise TypeError(f"property {self.name!r} is read-only, it takes no fset handler")
+        if writable and fset is None:
+            # a half-registered writable property would only fail later, on its first write
+            raise TypeError(f"property {self.name!r} is writable, it needs an fset handler as well")
+        implemented = self.delegate is not None or (
+            self.fget is not None and not is_placeholder(self.fget)
+        )
+        if implemented and not override:
+            raise ValueError(f"property {self.name!r} already has a handler, pass override=True to replace it")
+        # fget, fset and isbound change together, isbound with a missing handler fails on every access
+        self.delegate = None
+        self.fget = fget
+        self.fset = fset
+        self.isbound = True # true for functional handlers although not exactly "bound"
 
     @property
     def is_remote(self):

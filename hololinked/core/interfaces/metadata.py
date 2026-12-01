@@ -106,7 +106,9 @@ class Metadata(BaseModel):
         model: Metadata
             the Device Description Language
         impl: Any
-            the object implementing it, its members are looked up statically
+            the object implementing it, its members are looked up statically. `None` for the API-first approach,
+            where handlers are registered on the produced `Thing` afterwards, interactions without a stored value
+            then get placeholders that raise `NotImplementedError` until a handler is registered.
         member_names_map: Mapping[str, str], optional
             interaction name mapped to the member implementing it, when the two differ
         allow_extra: bool
@@ -135,12 +137,15 @@ class Metadata(BaseModel):
         from hololinked.core.events import Event, EventDelegate
         from hololinked.core.property import Property, PropertyDelegate
         from hololinked.core.thing import Thing
-        from hololinked.core.utils import is_unbound_action_delegate, is_unbound_property_delegate
+        from hololinked.core.utils import is_unbound_action_delegate, is_unbound_property_delegate, make_placeholder
 
         member_names_map = dict(member_names_map or {})
         property_impl = kwargs.get("property_impl")
         action_impl = kwargs.get("action_impl")
         dynamic_attributes = kwargs.get("dynamic_attributes", False)
+        # API-first: without an implementation object, handlers are registered on the produced Thing afterwards,
+        # so missing ones become placeholders that fail on use instead of conformance errors
+        is_functional_handler = impl is None
         interaction_names = {*model.properties, *model.actions, *model.events}
         problems = [
             f"member_names maps {name!r}, which is not in the Device Description Language"
@@ -173,6 +178,17 @@ class Metadata(BaseModel):
                             delegate=PropertyDelegate(impl, member_name),
                             validator=validator,
                         )
+                    elif is_functional_handler and not affordance.has_starting_value:
+                        # nothing to store a first value from, reads and writes wait for a registered handler
+                        placeholder = make_placeholder("property", name)
+                        descriptor = cast(
+                            Property,
+                            affordance.to_descriptor(fget=placeholder, fset=placeholder, validator=validator),
+                        )
+                        if descriptor.readonly or descriptor.constant:
+                            # writes are rejected by the descriptor itself, a setter would never be reached
+                            descriptor.fset = None
+                        descriptors[name] = descriptor
                     else:
                         # the value is stored on the Thing as an internal attribute.
                         # TODO, slightly misleading, how will the impl access it?
@@ -229,8 +245,16 @@ class Metadata(BaseModel):
                     if impl_member is None:
                         continue
                 if impl_member is None:
-                    # this if condition differs from properties, as actions must have a handler
-                    raise TypeError("has no handler")
+                    if not is_functional_handler:
+                        # this if condition differs from properties, as actions must have a handler
+                        raise TypeError("has no handler")
+                    action_descriptor = cast(
+                        Action, affordance.to_descriptor(make_placeholder("action", name), validator=validator)
+                    )
+                    # called without the Thing instance, like the functional handler that replaces it later
+                    action_descriptor.isbound = True
+                    descriptors[name] = action_descriptor
+                    continue
                 is_custom_action_impl_type = action_impl is not None and isinstance(impl_member, action_impl)
                 if not is_custom_action_impl_type and not (
                     inspect.isfunction(impl_member)
@@ -283,7 +307,10 @@ class Metadata(BaseModel):
         for name, descriptor in descriptors.items():
             if isinstance(descriptor, Event):
                 descriptor.delegate = EventDelegate(impl, name)
-                setattr(impl, member_names_map.get(name, name), descriptor.delegate)
+                if impl is not None:
+                    # an implementation object reaches its events through this attribute,
+                    # API-first code pushes through thing.events instead
+                    setattr(impl, member_names_map.get(name, name), descriptor.delegate)
         return descriptors
 
     def add_interactions(self) -> None:
@@ -609,6 +636,15 @@ class PropertyMetadata(InteractionMetadata):
     @classmethod
     def from_descriptor(cls, property: Property, owner: Thing | ThingMeta) -> PropertyMetadata:  # noqa: D102 # ty: ignore[invalid-method-override]
         raise NotImplementedError
+
+    @property
+    def has_starting_value(self) -> bool:
+        """
+        Whether a value stored on the `Thing` can be initialised from this metadata.
+
+        Decides if a property produced without an implementation keeps a stored value or waits for a handler.
+        """
+        raise NotImplementedError("Implement has_starting_value in subclass")
 
 
 class ActionMetadata(InteractionMetadata):

@@ -12,6 +12,7 @@ Release date format is YYYY-MM-DD.
 
 # [v0.7.0] - 2026-11-29
 
+- API-first: register handlers on a produced Thing with `thing.properties[name].set_handler(fget, fset)` and `thing.actions[name].set_handler(func)`. `produce(impl=None)` succeeds without handlers, unhandled interactions raise `NotImplementedError` on use.
 - API key authentication for ZMQ: pass `security_schemes=[APIKeySecurity(...)]` to the ZMQ server and `security=APIKeySecurity(value=...)` to `ClientFactory.zmq()`. The key is sent in the message header as `authorization: apikey <value>`. Failed requests are answered with a new `UNAUTHENTICATED` message type and raise `PermissionError` on the client. Feature not ready for TCP connections.
 - Fixes naming in security schemes in Thing Description.
 - param is no longer packaged with a repository, its a dependency named `descriptorkit`. `hololinked.param` discontinued.
