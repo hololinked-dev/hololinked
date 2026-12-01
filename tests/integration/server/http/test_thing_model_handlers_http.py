@@ -19,7 +19,7 @@ from hololinked.utils import uuid_hex
 ports = itertools.count(63500)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def oscilloscope() -> Generator[tuple[Thing, int], None, None]:
     port = next(ports)
     thing = ThingModel.from_metadata(oscilloscope_TD).produce(None, id=f"oscilloscope-{uuid_hex()}")
