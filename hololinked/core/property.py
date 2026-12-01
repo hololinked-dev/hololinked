@@ -407,7 +407,7 @@ class Property(Parameter):
         self.delegate = None
         self.fget = fget
         self.fset = fset
-        self.isbound = True
+        self.isbound = True # true for functional handlers although not exactly "bound"
 
     @property
     def is_remote(self):
