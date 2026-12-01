@@ -133,11 +133,11 @@ class Metadata(BaseModel):
         ConformanceError
             listing every problem found
         """  # noqa: DOC501 - the TypeErrors raised below are collected as problems
-        from hololinked.core.actions import Action, ActionDelegate, ActionHandler
+        from hololinked.core.actions import Action, ActionDelegate
         from hololinked.core.events import Event, EventDelegate
-        from hololinked.core.property import Property, PropertyDelegate, UnhandledProperty
+        from hololinked.core.property import Property, PropertyDelegate
         from hololinked.core.thing import Thing
-        from hololinked.core.utils import is_unbound_action_delegate, is_unbound_property_delegate
+        from hololinked.core.utils import is_unbound_action_delegate, is_unbound_property_delegate, make_placeholder
 
         member_names_map = dict(member_names_map or {})
         property_impl = kwargs.get("property_impl")
@@ -180,7 +180,7 @@ class Metadata(BaseModel):
                         )
                     elif is_functional_handler and not affordance.has_starting_value:
                         # nothing to store a first value from, reads and writes wait for a registered handler
-                        placeholder = UnhandledProperty(name)
+                        placeholder = make_placeholder("property", name)
                         descriptor = cast(
                             Property,
                             affordance.to_descriptor(fget=placeholder, fset=placeholder, validator=validator),
@@ -248,9 +248,12 @@ class Metadata(BaseModel):
                     if not is_functional_handler:
                         # this if condition differs from properties, as actions must have a handler
                         raise TypeError("has no handler")
-                    # the placeholder is shaped like the input, so it passes the same signature check
-                    placeholder = ActionHandler.placeholder(name, getattr(affordance, "input", None))
-                    descriptors[name] = affordance.to_descriptor(placeholder, validator=validator)
+                    action_descriptor = cast(
+                        Action, affordance.to_descriptor(make_placeholder("action", name), validator=validator)
+                    )
+                    # called without the Thing instance, like the functional handler that replaces it later
+                    action_descriptor.isbound = True
+                    descriptors[name] = action_descriptor
                     continue
                 is_custom_action_impl_type = action_impl is not None and isinstance(impl_member, action_impl)
                 if not is_custom_action_impl_type and not (

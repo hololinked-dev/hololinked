@@ -7,7 +7,7 @@ import warnings
 from collections.abc import Callable
 from enum import Enum
 from functools import partial, update_wrapper
-from inspect import Parameter, Signature, getfullargspec, iscoroutinefunction, signature
+from inspect import getfullargspec, iscoroutinefunction, signature
 from types import FunctionType, MethodType
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +24,7 @@ from hololinked.core.utils import (
     check_input_signature,
     get_input_model_from_signature,
     get_return_type_from_signature,
+    is_placeholder,
 )
 from hololinked.utils import (
     has_async_def,
@@ -52,6 +53,7 @@ class Action:
         "delegate",
         "doc",
         "idempotent",
+        "isbound",
         "isclassmethod",
         "iscoroutine",
         "isparameterized",
@@ -101,6 +103,8 @@ class Action:
         self.return_value_schema = None
         self._schema_validator = None
         self.delegate = None
+        # True when obj is called without the owning instance, like a functional handler
+        self.isbound = False
 
     def __set_name__(self, owner, name):
         self.owner = owner
@@ -167,20 +171,15 @@ class Action:
         """
         if not callable(handler):
             raise TypeError(f"handler of action {self.name!r} must be callable, given type {type(handler)}")
-        current = self.delegate
-        if not (isinstance(current, ActionHandler) and current.unhandled) and not override:
+        if not (is_placeholder(self.obj) or override):
             raise ValueError(f"action {self.name!r} already has a handler, pass override=True to replace it")
-        if isinstance(current, ActionHandler):
-            input_schema = current.input_schema
-        else:
-            # implemented by an object, the TD input is rebuilt from the descriptor
-            input_schema = self.to_metadata().json().get("input")
-        new = ActionHandler(handler, self.name, input_schema=input_schema)
+        input_schema = self.to_metadata().json().get("input")
         if input_schema:
-            check_input_signature(new, input_schema)
-        # obj, delegate and iscoroutine change together, __get__ picks the bound action type from iscoroutine
-        self.obj = new
-        self.delegate = new
+            check_input_signature(handler, input_schema, isbound=True)
+        # these change together, __get__ picks the bound action type from iscoroutine
+        self.obj = handler
+        self.delegate = None
+        self.isbound = True
         self.iscoroutine = iscoroutinefunction(handler)
 
     def to_metadata(self, owner_inst: Thing | ThingMeta | None = None, format: str = "wot") -> ActionMetadata:
@@ -208,7 +207,7 @@ class Action:
 class BoundAction:
     """A bound action, base class for both sync and async methods."""
 
-    obj: FunctionType | MethodType | ActionDelegate
+    obj: FunctionType | MethodType | ActionDelegate | Callable
 
     __slots__ = [
         "action",
@@ -218,7 +217,13 @@ class BoundAction:
         "owner_inst",
     ]
 
-    def __init__(self, obj: FunctionType | MethodType | ActionDelegate, descriptor: Action, owner_inst, owner) -> None:
+    def __init__(
+        self,
+        obj: FunctionType | MethodType | ActionDelegate | Callable,
+        descriptor: Action,
+        owner_inst,
+        owner,
+    ) -> None:
         self.obj = obj
         self.action = descriptor
         self.owner = owner
@@ -365,7 +370,7 @@ class BoundSyncAction(BoundAction):
         return self.__call__(*args, **kwargs)
 
     def __call__(self, *args, **kwargs):
-        if self.action.delegate is not None:
+        if self.action.delegate is not None or self.action.isbound:
             return self.obj(*args, **kwargs)
         return self.obj(self.bound_obj, *args, **kwargs)
 
@@ -391,7 +396,7 @@ class BoundAsyncAction(BoundAction):
         return await self.__call__(*args, **kwargs)
 
     async def __call__(self, *args, **kwargs):
-        if self.action.delegate is not None:
+        if self.action.delegate is not None or self.action.isbound:
             return await self.obj(*args, **kwargs)
         return await self.obj(self.bound_obj, *args, **kwargs)
 
@@ -463,89 +468,6 @@ class ActionDelegate:
 
     def __repr__(self) -> str:
         return f"<ActionDelegate({type(self.impl).__name__}.{self.member_name})>"
-
-
-class ActionHandler(ActionDelegate):
-    """
-    Delegates an action call to a plain function registered as its handler, used by the API-first approach.
-
-    `ActionDelegate.handler` resolves through `delegate.__call__`, which for a plain function is a method-wrapper
-    with an opaque `(*args, **kwargs)` signature. Input signature checks would then accept or reject every handler
-    regardless of its real parameters, so the function itself is returned instead.
-    """
-
-    __slots__ = ("input_schema", "unhandled")
-
-    def __init__(
-        self,
-        func: Callable,
-        name: str,
-        input_schema: dict[str, Any] | None = None,
-        unhandled: bool = False,
-    ) -> None:
-        """
-        Initialize the handler.
-
-        Parameters
-        ----------
-        func: Callable
-            the function invoked for the action, called with the action input only, without the `Thing` instance
-        name: str
-            name of the action
-        input_schema: dict[str, Any] | None
-            the input DataSchema of the action, kept so later registrations are checked against the same input
-        unhandled: bool
-            whether `func` is the placeholder installed until a real handler is registered
-        """
-        # no implementation object, the function is already bound to whatever state it needs
-        super().__init__(impl=None, member_name=name, delegate=func, bound=True)
-        self.input_schema = input_schema
-        self.unhandled = unhandled
-
-    @property
-    def handler(self) -> Callable:
-        """The registered function, returned as-is so its signature stays inspectable."""
-        return self.delegate
-
-    @classmethod
-    def placeholder(cls, name: str, input_schema: dict[str, Any] | None) -> ActionHandler:
-        """
-        Create a handler that raises until a real one is registered.
-
-        The placeholder carries a signature shaped like the action input, so it passes the same input signature
-        check a real handler must pass when the descriptor is created.
-
-        Parameters
-        ----------
-        name: str
-            name of the action
-        input_schema: dict[str, Any] | None
-            the input DataSchema of the action, `None` if it has no input
-
-        Returns
-        -------
-        ActionHandler
-            a handler marked as `unhandled`
-        """
-
-        def unhandled(*args: Any, **kwargs: Any) -> Any:
-            raise NotImplementedError(f"action {name!r} has no handler, register one with set_handler()")
-
-        if not input_schema:
-            parameters = []
-        elif input_schema.get("type") == "object" or "properties" in input_schema:
-            # object inputs arrive as keyword arguments
-            parameters = [Parameter("kwargs", Parameter.VAR_KEYWORD)]
-        else:
-            # any other input arrives as a single value
-            parameters = [Parameter("value", Parameter.POSITIONAL_OR_KEYWORD)]
-        unhandled.__signature__ = Signature(parameters)  # ty: ignore[unresolved-attribute]
-        unhandled.__name__ = f"{name}_unhandled"
-        return cls(unhandled, name, input_schema=input_schema, unhandled=True)
-
-    def __repr__(self) -> str:
-        state = "unhandled" if self.unhandled else getattr(self.delegate, "__name__", repr(self.delegate))
-        return f"<ActionHandler({self.member_name}: {state})>"
 
 
 __action_kw_arguments__ = ["safe", "idempotent", "synchronous", "doc"]
@@ -731,4 +653,4 @@ def action(
     return inner
 
 
-__all__ = [action.__name__, Action.__name__, ActionDelegate.__name__, ActionHandler.__name__]
+__all__ = [action.__name__, Action.__name__, ActionDelegate.__name__]

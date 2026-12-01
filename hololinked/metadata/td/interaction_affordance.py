@@ -20,7 +20,7 @@ from hololinked.core.interfaces import (
     InteractionMetadata,
     PropertyMetadata,
 )
-from hololinked.core.utils import check_input_signature
+from hololinked.core.utils import check_input_signature, is_placeholder
 from hololinked.metadata.td.base import WoTSchema
 from hololinked.metadata.td.data_schema import DataSchema
 from hololinked.metadata.td.forms import Form
@@ -550,7 +550,9 @@ class ActionAffordance(InteractionAffordance, ActionMetadata):
         """
         input_schema, _validator = None, None
         if self.input:
-            check_input_signature(obj, self.input)
+            if not is_placeholder(obj):
+                # a placeholder takes any input, the handler replacing it is checked when registered
+                check_input_signature(obj, self.input)
             input_schema, _validator = schema_validator(self.input, f"{self.name}_input", validator)
         output_schema = None
         if self.output:
