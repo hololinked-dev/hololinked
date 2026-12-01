@@ -12,7 +12,7 @@ from descriptorkit.parameters import ClassSelector, String
 from hololinked.core import Thing
 from hololinked.core.interfaces import BaseProtocolServer
 from hololinked.core.property import Property
-from hololinked.metadata.td.interaction_affordance import EventAffordance, PropertyAffordance
+from hololinked.metadata.wot.interaction_affordance import EventAffordance, PropertyAffordance
 from hololinked.server.mqtt.config import RuntimeConfig, TopicPublisherMetadata
 from hololinked.server.mqtt.handlers import ThingDescriptionPublisher, TopicPublisher
 from hololinked.server.mqtt.services import ThingDescriptionService

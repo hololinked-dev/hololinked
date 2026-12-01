@@ -393,7 +393,7 @@ types or the action arguments, as this would be enforced at runtime.
 Expose your `Thing` by binding the model to the class, in a protocol of your choice:
 
 ```python
-from hololinked.metadata.td import ThingModel
+from hololinked.metadata.wot import ThingModel
 from dc_power_supply import DCPowerSupply
 
 thing_model = ThingModel.from_file("dcpowersupply.yaml")  # needs pip install pyyaml
