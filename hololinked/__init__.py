@@ -4,7 +4,7 @@ __version__ = "0.6.0"
 
 from .config import global_config  # noqa
 from .core.schema import JSONSchema as JSONSchema
-from .injection import (
+from .adapters import (
     MetadataFormats as MetadataFormats,
     ProtocolServers as ProtocolServers,
     SchemaValidators as SchemaValidators,

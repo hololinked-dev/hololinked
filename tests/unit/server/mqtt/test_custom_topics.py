@@ -9,7 +9,7 @@ import pytest
 from testkit.things import TestThing
 
 from hololinked.client.mqtt.consumed_interactions import MQTTConsumer
-from hololinked.metadata.td.interaction_affordance import PropertyAffordance
+from hololinked.metadata.wot.interaction_affordance import PropertyAffordance
 from hololinked.server.mqtt.config import TopicPublisherMetadata
 from hololinked.server.mqtt.handlers import TopicPublisher
 from hololinked.server.mqtt.server import MQTTPublisher
