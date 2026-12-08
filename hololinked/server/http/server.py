@@ -455,8 +455,8 @@ class ApplicationRouter:
         """
         Add rule to the application router.
 
-        Note that this method will replace existing rules and can duplicate
-        endpoints for an affordance without checks (i.e. you could technically add two different endpoints for the
+        Note that this method replaces any existing rule registered for the same URL path. Different URL paths
+        can still point to the same affordance (i.e. you could technically add two different endpoints for the
         same affordance).
 
         Parameters
@@ -475,41 +475,31 @@ class ApplicationRouter:
         RuntimeError
             if the affordance carries neither a thing id nor a thing class to route it under
         """
-        for rule in self.app.wildcard_router.rules:
-            if rule.matcher == URL_path:
+        thing_id = getattr(affordance, "thing_id", None)
+        if thing_id:
+            if not URL_path.startswith(f"/{thing_id}"):
                 warnings.warn(
-                    f"URL path {URL_path} already exists in the router -"
-                    + f" replacing it for {affordance.what} {affordance.name}",
-                    category=UserWarning,
-                )
-        for rule in self._pending_rules:
-            if rule[0] == URL_path:
-                warnings.warn(
-                    f"URL path {URL_path} already exists in the pending rules -"
-                    + f" replacing it for {affordance.what} {affordance.name}",
-                    category=UserWarning,
-                )
-        if getattr(affordance, "thing_id", None):
-            if not URL_path.startswith(f"/{affordance.thing_id}"):
-                warnings.warn(
-                    f"URL path {URL_path} does not start with the thing id {affordance.thing_id},"
-                    + f" adding it to the path, new path = {f'/{affordance.thing_id}{URL_path}'}. "
+                    f"URL path {URL_path} does not start with the thing id {thing_id},"
+                    + f" adding it to the path, new path = {f'/{thing_id}{URL_path}'}. "
                     + " This warning can be usually safely ignored."
                 )
-                URL_path = f"/{affordance.thing_id}{URL_path}"
+                URL_path = f"/{thing_id}{URL_path}"
+        elif affordance.thing_cls is None:
+            raise RuntimeError("object has no thing id or thing class associated with it, cannot add rule")
+
+        self._remove_existing_rules(affordance, URL_path)
+
+        if thing_id:
             self.logger.info(
-                f"adding rule for {affordance.what} {affordance.name} at path {URL_path}"
-                + f" for thing id {affordance.thing_id}"
+                f"adding rule for {affordance.what} {affordance.name} at path {URL_path} for thing id {thing_id}"
             )
             self.app.wildcard_router.add_rules([(URL_path, handler, kwargs)])
-        elif affordance.thing_cls is not None:
+        else:
             self.logger.info(
                 f"adding pending rule for {affordance.what} {affordance.name} at path {URL_path}"
                 + f" for thing class {affordance.thing_cls.__name__}, probably no forms exist yet."
             )
             self._pending_rules.append((URL_path, handler, kwargs))
-        else:
-            raise RuntimeError("object has no thing id or thing class associated with it, cannot add rule")
         """
         for handler based tornado rule matcher, the Rule object has following
         signature
@@ -536,6 +526,32 @@ class ApplicationRouter:
         BaseHandler is the base handler of this package for interaction affordances
         resource goes into target kwargs which is needed for the handler to work correctly
         """
+
+    def _remove_existing_rules(
+        self,
+        affordance: PropertyAffordance | ActionAffordance | EventAffordance,
+        URL_path: str,
+    ) -> None:
+        path = URL_path.rstrip("$")
+        rules = self.app.wildcard_router.rules
+        stale = [
+            rule
+            for rule in rules
+            if getattr(getattr(rule.matcher, "regex", None), "pattern", "").rstrip("$") == path
+        ]
+        stale_pending = [rule for rule in self._pending_rules if rule[0].rstrip("$") == path]
+        if not stale and not stale_pending:
+            return
+        warnings.warn(
+            f"URL path {URL_path} already exists in the router -"
+            + f" replacing it for {affordance.what} {affordance.name}",
+            category=UserWarning,
+        )
+        # in place, tornado's router iterates this very list and the first match wins
+        for rule in stale:
+            rules.remove(rule)
+        for rule in stale_pending:
+            self._pending_rules.remove(rule)
 
     # can add multiple properties, actions and events at once
     def add_interaction_affordances(
