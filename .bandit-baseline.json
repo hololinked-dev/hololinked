@@ -522,7 +522,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "hololinked/injection.py": {
+    "hololinked/adapters.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,

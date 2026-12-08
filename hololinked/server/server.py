@@ -7,11 +7,11 @@ import warnings
 
 from collections.abc import Sequence
 
+from hololinked.adapters import ProtocolServers
 from hololinked.config import global_config
 from hololinked.core.eventloop import EventLoop
 from hololinked.core.interfaces import BaseProtocolServer
 from hololinked.core.utils import CrossLoopEvent
-from hololinked.injection import ProtocolServers
 from hololinked.utils import (
     cancel_pending_tasks_in_current_loop,
     forkable,

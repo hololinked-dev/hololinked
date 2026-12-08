@@ -45,7 +45,7 @@ def load_metadata_file(path: str | os.PathLike, format: Literal["json", "yaml"] 
         if not is_yaml:
             data = json.load(file)
         else:
-            from hololinked.yaml_loader import JSONCompatibleYAMLLoader, assert_json_compatible
+            from hololinked.metadata.yaml_loader import JSONCompatibleYAMLLoader, assert_json_compatible
 
             loader = JSONCompatibleYAMLLoader(file)
             try:
