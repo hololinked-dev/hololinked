@@ -45,7 +45,7 @@ from hololinked.utils import format_exception_as_json, get_current_async_loop, u
 if TYPE_CHECKING:
     from hololinked.server.http.config import HandlerMetadata, RuntimeConfig
     from hololinked.server.http.server import HTTPServer
-
+    from hololinked.server.security import Security
 
 class LocalExecutionContext(msgspec.Struct):
     """Execution options that apply to a single HTTP request, parsed from its query arguments."""
@@ -57,6 +57,9 @@ class LocalExecutionContext(msgspec.Struct):
 class BaseHandler(RequestHandler):
     """Base request handler for running operations on the `Thing`."""
 
+    userinfo: dict[str, Any] | None = None
+    authenticated_scheme: Security | None = None
+    
     # Would be a Controller in layered architecture.
 
     def initialize(  # ty: ignore[invalid-method-override]
@@ -190,25 +193,33 @@ class BaseHandler(RequestHandler):
                         return True
         # 3. JWT from OIDC
         if authorization_header and "bearer " in authorization_header[:10].lower():  # bearer <bla-bla>
+            forbidden = None
             for security_scheme in self.security_schemes or []:
-                if isinstance(security_scheme, OIDCSecurity):
-                    try:
-                        self.logger.info(
-                            "authenticating client with OIDC JWT",
-                            origin=self.request.headers.get("Origin"),
-                            security_scheme=security_scheme.__class__.__name__,
-                        )
-                        jwt = authorization_header.split(maxsplit=1)[1]
-                        self.userinfo = security_scheme.userinfo(jwt)  # ty: ignore[unresolved-attribute]
-                        if not self.userinfo:
-                            continue
-                        authenticated = True
-                    except Exception as ex:
-                        self.logger.error(f"error while authenticating client with OIDC JWT - {str(ex)}")
-                    if authenticated:
-                        return True
+                if not isinstance(security_scheme, OIDCSecurity):
+                    continue
+                try:
+                    self.logger.info(
+                        "authenticating client with OIDC JWT",
+                        origin=self.request.headers.get("Origin"),
+                        security_scheme=security_scheme.__class__.__name__,
+                    )
+                    jwt = authorization_header.split(maxsplit=1)[1]
+                    userinfo = security_scheme.userinfo(jwt)  # ty: ignore[unresolved-attribute]
+                except Exception as ex:
+                    self.logger.error(f"error while authenticating client with OIDC JWT - {str(ex)}")
+                    continue
+                if not userinfo:
+                    continue
+                if security_scheme.user_has_role(userinfo):  # ty: ignore[unresolved-attribute]
+                    self.userinfo = userinfo
+                    self.authenticated_scheme = security_scheme
+                    return True
+                forbidden = forbidden or (security_scheme, userinfo)
+            if forbidden:
+                # authenticated by a scheme, but no scheme grants a role - is_authorized() turns this into a 403
+                self.authenticated_scheme, self.userinfo = forbidden
+                return True
         return authenticated
-
     async def is_authorized(self) -> bool:
         """
         Enforces authorization using the defined security schemes, freshly computed everytime.
@@ -222,9 +233,9 @@ class BaseHandler(RequestHandler):
         """
         if not self.userinfo:
             return True
-        for security_scheme in self.security_schemes or []:
-            if isinstance(security_scheme, OIDCSecurity):
-                return security_scheme.user_has_role(self.userinfo)  # ty: ignore[unresolved-attribute]
+        scheme = self.authenticated_scheme
+        if isinstance(scheme, OIDCSecurity):
+            return scheme.user_has_role(self.userinfo)  # ty: ignore[unresolved-attribute]
         return False
 
     def set_access_control_allow_headers(self) -> None:
