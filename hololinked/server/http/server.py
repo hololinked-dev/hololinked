@@ -1,6 +1,7 @@
 """HTTP(s) server exposing `Thing`s over HTTP 1.1, along with its application router."""
 
 import asyncio
+import inspect
 import socket
 import ssl
 import warnings
@@ -269,6 +270,7 @@ class HTTPServer(BaseProtocolServer):
 
     def _inject_security_schemes(
         self,
+        handler: type[BaseHandler],
         kwargs: dict[str, Any],
         security_schemes: list[Security] | None,
         override_default_security: bool,
@@ -277,6 +279,9 @@ class HTTPServer(BaseProtocolServer):
             raise ValueError("override_default_security requires at least one security scheme")
         if not security_schemes:
             return
+        parameters = inspect.signature(handler.initialize).parameters.values()
+        if not any(p.name == "security_schemes" or p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters):
+            raise TypeError(f"handler {handler.__name__} must accept security_schemes in its initialize method")
         # injected only when an endpoint asks for it, handlers with an older initialize signature keep working
         if override_default_security:
             kwargs["security_schemes"] = list(security_schemes)
@@ -348,12 +353,16 @@ class HTTPServer(BaseProtocolServer):
             raise ValueError("write method should be POST or PUT")
         if delete_http_method and delete_http_method != "DELETE":
             raise ValueError("delete method should be DELETE")
-        self._inject_security_schemes(kwargs, security_schemes, override_default_security)
+        self._inject_security_schemes(handler, kwargs, security_schemes, override_default_security)
         kwargs["resource"] = affordance
         kwargs["logger"] = self.logger
         kwargs["config"] = self.config
         kwargs["metadata"] = HandlerMetadata(http_methods=http_methods)
-        self.router.add_rule(affordance=affordance, URL_path=URL_path, handler=handler, kwargs=kwargs)
+        URL_path = self.router.add_rule(affordance=affordance, URL_path=URL_path, handler=handler, kwargs=kwargs)
+        if affordance.observable and "security_schemes" in kwargs:
+            self.router.apply_security_to_change_event(
+                affordance, f"{URL_path}/change-event", kwargs["security_schemes"]
+            )
 
     def add_action(
         self,
@@ -401,7 +410,7 @@ class HTTPServer(BaseProtocolServer):
             affordance = cast(ActionAffordance, action.to_metadata())
         else:
             affordance = action
-        self._inject_security_schemes(kwargs, security_schemes, override_default_security)
+        self._inject_security_schemes(handler, kwargs, security_schemes, override_default_security)
         kwargs["resource"] = affordance
         kwargs["config"] = self.config
         kwargs["logger"] = self.logger
@@ -452,7 +461,7 @@ class HTTPServer(BaseProtocolServer):
             affordance = cast(EventAffordance, event.to_metadata())
         else:
             affordance = event
-        self._inject_security_schemes(kwargs, security_schemes, override_default_security)
+        self._inject_security_schemes(handler, kwargs, security_schemes, override_default_security)
         kwargs["resource"] = affordance
         kwargs["config"] = self.config
         kwargs["logger"] = self.logger
@@ -497,7 +506,7 @@ class ApplicationRouter:
         URL_path: str,
         handler: Type[BaseHandler],
         kwargs: dict[str, Any],
-    ) -> None:
+    ) -> str:
         """
         Add rule to the application router.
 
@@ -515,6 +524,11 @@ class ApplicationRouter:
             handler class to be used for the affordance
         kwargs: dict[str, Any]
             additional keyword arguments to be passed to the handler's __init__
+
+        Returns
+        -------
+        str
+            the URL path the rule was registered under, including the thing id prefix
 
         Raises
         ------
@@ -577,6 +591,7 @@ class ApplicationRouter:
         BaseHandler is the base handler of this package for interaction affordances
         resource goes into target kwargs which is needed for the handler to work correctly
         """
+        return URL_path
 
     def _remove_existing_rules(
         self,
@@ -608,6 +623,19 @@ class ApplicationRouter:
         for index in reversed(stale_pending):
             del self._pending_rules[index]
         return position, pending_position
+
+    def apply_security_to_change_event(
+        self,
+        affordance: PropertyAffordance,
+        URL_path: str,
+        security_schemes: list[Security],
+    ) -> None:
+        """Mirror the endpoint security of an observable property onto its change-event route."""
+        path = URL_path.rstrip("$")
+        for rule in self.app.wildcard_router.rules:
+            pattern = getattr(getattr(rule.matcher, "regex", None), "pattern", "")
+            if pattern.rstrip("$") == path and rule.target_kwargs.get("resource") == affordance:
+                rule.target_kwargs["security_schemes"] = security_schemes
 
     # can add multiple properties, actions and events at once
     def add_interaction_affordances(

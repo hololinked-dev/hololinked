@@ -9,6 +9,7 @@ from testkit.things import OceanOpticsSpectrometer
 from tornado.httputil import HTTPHeaders, HTTPServerRequest
 
 from hololinked.server.http import HTTPServer
+from hololinked.server.http.handlers import PropertyHandler
 from hololinked.server.security import OIDCSecurity, Security
 from hololinked.utils import uuid_hex
 
@@ -196,3 +197,58 @@ def test_endpoint_scheme_without_override_keeps_server_access():
     handler = handler_at(server, path, "user-token")
     assert asyncio.run(handler.has_access_control()) is True
     assert handler.authenticated_scheme.name == "oidc-user"
+
+
+class LegacyPropertyHandler(PropertyHandler):
+    def initialize(self, resource, config, logger, thing, metadata=None):  # ty: ignore[invalid-method-override]
+        super().initialize(resource, config, logger, thing, metadata)
+
+
+def test_property_security_applies_to_its_change_event_route():
+    claims = {"user-token": {"roles": ["user"]}}
+    server, thing = make_server([FakeOIDC("oidc-user", ["user"], claims)])
+    property_path = f"/{thing.id}/integration-time"
+    event_path = f"{property_path}/change-event"
+    neighbour_event_path = f"/{thing.id}/trigger-mode/change-event"
+
+    with pytest.warns(UserWarning):
+        server.add_property(
+            URL_path=property_path,
+            property=resource_at(server, property_path),
+            security_schemes=[FakeOIDC("oidc-admin", ["admin"], claims)],
+            override_default_security=True,
+            thing=thing,
+        )
+
+    schemes = rule_at(server, event_path).target_kwargs["security_schemes"]
+    assert [scheme.name for scheme in schemes] == ["oidc-admin"]
+    assert "security_schemes" not in rule_at(server, neighbour_event_path).target_kwargs
+
+
+def test_handler_without_security_support_is_rejected():
+    server, thing = make_server([])
+    path = f"/{thing.id}/max-intensity"
+
+    with pytest.raises(TypeError):
+        server.add_property(
+            URL_path=path,
+            property=resource_at(server, path),
+            handler=LegacyPropertyHandler,
+            security_schemes=[FakeOIDC("oidc-admin", ["admin"], {})],
+            thing=thing,
+        )
+
+
+def test_handler_without_security_support_still_works_without_endpoint_schemes():
+    server, thing = make_server([])
+    path = f"/{thing.id}/max-intensity"
+
+    with pytest.warns(UserWarning):
+        server.add_property(
+            URL_path=path,
+            property=resource_at(server, path),
+            handler=LegacyPropertyHandler,
+            thing=thing,
+        )
+
+    assert rule_at(server, path).target is LegacyPropertyHandler
