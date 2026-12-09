@@ -624,6 +624,24 @@ class ApplicationRouter:
             del self._pending_rules[index]
         return position, pending_position
 
+    def endpoint_security_schemes(self, thing_id: str) -> list[Security]:
+        """
+        Get every security scheme injected into a handler of a `Thing`, without duplicates.
+
+        Returns
+        -------
+        list[Security]
+            the security schemes of the routes of the `Thing`, in the order they were registered
+        """
+        schemes: list[Security] = []
+        for rule in self.app.wildcard_router.rules:
+            if getattr(rule.target_kwargs.get("resource"), "thing_id", None) != thing_id:
+                continue
+            for scheme in rule.target_kwargs.get("security_schemes") or []:
+                if not any(scheme is known for known in schemes):
+                    schemes.append(scheme)
+        return schemes
+
     def property_security_schemes(self, thing_id: str, name: str) -> list[Security] | None:
         """
         Get the security schemes injected into the handler that serves a property.
