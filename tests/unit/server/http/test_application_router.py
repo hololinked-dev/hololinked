@@ -97,3 +97,16 @@ def test_pending_rule_is_replaced():
     pending = [rule for rule in server.router._pending_rules if rule[0] == "/max-intensity"]
     assert len(pending) == 1
     assert pending[0][1] is OverridingPropertyHandler
+
+
+def test_replacing_an_observable_property_route_keeps_its_href(served):
+    server, thing = served
+    path = f"/{thing.id}/integration-time"
+    resource = resource_at(server, path)
+
+    with pytest.warns(UserWarning):
+        server.add_property(URL_path=path, property=resource, handler=OverridingPropertyHandler, thing=thing)
+
+    href = server.router.get_href_for_affordance(resource, use_localhost=True)
+    assert href.endswith(path)
+    assert rules_at(server, path)[0].target is OverridingPropertyHandler

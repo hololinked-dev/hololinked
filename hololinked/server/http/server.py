@@ -487,19 +487,24 @@ class ApplicationRouter:
         elif affordance.thing_cls is None:
             raise RuntimeError("object has no thing id or thing class associated with it, cannot add rule")
 
-        self._remove_existing_rules(affordance, URL_path)
+        replaced, replaced_pending = self._remove_existing_rules(affordance, URL_path)
 
         if thing_id:
             self.logger.info(
                 f"adding rule for {affordance.what} {affordance.name} at path {URL_path} for thing id {thing_id}"
             )
             self.app.wildcard_router.add_rules([(URL_path, handler, kwargs)])
+            if replaced is not None:
+                rules = self.app.wildcard_router.rules
+                rules.insert(replaced, rules.pop())
         else:
             self.logger.info(
                 f"adding pending rule for {affordance.what} {affordance.name} at path {URL_path}"
                 + f" for thing class {affordance.thing_cls.__name__}, probably no forms exist yet."
             )
             self._pending_rules.append((URL_path, handler, kwargs))
+            if replaced_pending is not None:
+                self._pending_rules.insert(replaced_pending, self._pending_rules.pop())
         """
         for handler based tornado rule matcher, the Rule object has following
         signature
@@ -531,27 +536,32 @@ class ApplicationRouter:
         self,
         affordance: PropertyAffordance | ActionAffordance | EventAffordance,
         URL_path: str,
-    ) -> None:
+    ) -> tuple[int | None, int | None]:
         path = URL_path.rstrip("$")
         rules = self.app.wildcard_router.rules
         stale = [
-            rule
-            for rule in rules
+            index
+            for index, rule in enumerate(rules)
             if getattr(getattr(rule.matcher, "regex", None), "pattern", "").rstrip("$") == path
         ]
-        stale_pending = [rule for rule in self._pending_rules if rule[0].rstrip("$") == path]
+        stale_pending = [index for index, rule in enumerate(self._pending_rules) if rule[0].rstrip("$") == path]
         if not stale and not stale_pending:
-            return
+            return None, None
         warnings.warn(
             f"URL path {URL_path} already exists in the router -"
             + f" replacing it for {affordance.what} {affordance.name}",
             category=UserWarning,
         )
+        # lookups by affordance take the first rule of that affordance, and the route of an observable property
+        # must stay ahead of its change-event route, so the replacement takes over the position of what it replaces
+        position = stale[0] if stale else None
+        pending_position = stale_pending[0] if stale_pending else None
         # in place, tornado's router iterates this very list and the first match wins
-        for rule in stale:
-            rules.remove(rule)
-        for rule in stale_pending:
-            self._pending_rules.remove(rule)
+        for index in reversed(stale):
+            del rules[index]
+        for index in reversed(stale_pending):
+            del self._pending_rules[index]
+        return position, pending_position
 
     # can add multiple properties, actions and events at once
     def add_interaction_affordances(
