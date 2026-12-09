@@ -624,6 +624,26 @@ class ApplicationRouter:
             del self._pending_rules[index]
         return position, pending_position
 
+    def property_security_schemes(self, thing_id: str, name: str) -> list[Security] | None:
+        """
+        Get the security schemes injected into the handler that serves a property.
+
+        Returns
+        -------
+        list[Security] | None
+            the schemes of the property's own route, `None` when it relies on the server's security schemes
+        """
+        for rule in self.app.wildcard_router.rules:
+            resource = rule.target_kwargs.get("resource")
+            if (
+                isinstance(resource, PropertyAffordance)
+                and resource.thing_id == thing_id
+                and resource.name == name
+                and not issubklass(rule.target, EventHandler)
+            ):
+                return rule.target_kwargs.get("security_schemes")
+        return None
+
     def apply_security_to_change_event(
         self,
         affordance: PropertyAffordance,
@@ -744,6 +764,7 @@ class ApplicationRouter:
             handler=self.server.config.RW_multiple_properties_handler,
             read_properties_resource=read_properties,
             write_properties_resource=write_properties,
+            owner_inst=self.server,
             thing=thing,
         )
 

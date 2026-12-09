@@ -681,11 +681,72 @@ class RWMultiplePropertiesHandler(ActionHandler):
         """Set up the handler with the affordances that read and write multiple properties."""
         self.read_properties_resource = kwargs.get("read_properties_resource", None)
         self.write_properties_resource = kwargs.get("write_properties_resource", None)
+        self.server = kwargs.get("owner_inst", None)
         return super().initialize(resource, config, logger, thing, metadata, kwargs.get("security_schemes"))
+
+    def _requested_property_names(self, write: bool) -> list[str]:
+        _, _, _, query_payload = self.get_execution_parameters()
+        if write:
+            body, _ = self.get_request_payload()
+            values = (body if body.value else query_payload).deserialize()
+        else:
+            values = query_payload.deserialize()
+        if not values:
+            return [] if write else list(self.thing.properties.remote_objects)
+        if not isinstance(values, dict):
+            return []
+        if write or "names" not in values:
+            return [name for name in values if isinstance(name, str)]
+        names = values["names"]
+        if isinstance(names, str):
+            return names.split(",")
+        if isinstance(names, (list, tuple)):
+            return [name for name in names if isinstance(name, str)]
+        return []
+
+    async def is_property_access_allowed(self, write: bool) -> bool:
+        """
+        Check the client against the security schemes of every property the request touches.
+
+        Parameters
+        ----------
+        write: bool
+            whether the names come from the request body (write) or from the query (read)
+
+        Returns
+        -------
+        bool
+            `True` if the client satisfies the schemes of all touched properties, `False` if a
+            400/401/403 was already set on the response
+        """
+        if self.server is None or self.message_id is not None:
+            return True
+        try:
+            names = self._requested_property_names(write)
+        except Exception as ex:
+            self.logger.error(f"error while decoding request - {ex!s}")
+            self.set_status(400, f"error while decoding request - {ex!s}")
+            return False
+        scheme_sets = {}
+        for name in names:
+            schemes = self.server.router.property_security_schemes(self.thing_id, name)
+            if schemes:
+                scheme_sets[tuple(id(scheme) for scheme in schemes)] = schemes
+        server_schemes = self.security_schemes
+        try:
+            for schemes in scheme_sets.values():
+                self.security_schemes = schemes
+                self.userinfo = None
+                self.authenticated_scheme = None
+                if not await self.has_access_control():
+                    return False
+        finally:
+            self.security_schemes = server_schemes
+        return True
 
     async def get(self) -> None:
         """Read multiple properties, or fetch the reply of an earlier no-block read."""
-        if await self.is_method_allowed("GET"):
+        if await self.is_method_allowed("GET") and await self.is_property_access_allowed(write=False):
             self.set_custom_default_headers()
             self.resource = self.read_properties_resource
             if self.message_id is not None:
@@ -702,7 +763,7 @@ class RWMultiplePropertiesHandler(ActionHandler):
 
     async def put(self) -> None:
         """Write multiple properties."""
-        if await self.is_method_allowed("PUT"):
+        if await self.is_method_allowed("PUT") and await self.is_property_access_allowed(write=True):
             self.set_custom_default_headers()
             self.resource = self.write_properties_resource
             await self.handle_through_thing(Operations.invokeaction)
@@ -710,7 +771,7 @@ class RWMultiplePropertiesHandler(ActionHandler):
 
     async def patch(self) -> None:  # ty: ignore[invalid-method-override]
         """Write multiple properties."""
-        if await self.is_method_allowed("PATCH"):
+        if await self.is_method_allowed("PATCH") and await self.is_property_access_allowed(write=True):
             self.set_custom_default_headers()
             self.resource = self.write_properties_resource
             await self.handle_through_thing(Operations.invokeaction)

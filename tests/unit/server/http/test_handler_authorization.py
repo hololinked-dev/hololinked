@@ -252,3 +252,89 @@ def test_handler_without_security_support_still_works_without_endpoint_schemes()
         )
 
     assert rule_at(server, path).target is LegacyPropertyHandler
+
+
+def make_protected_server():
+    claims = {
+        "user-token": {"roles": ["user"]},
+        "admin-token": {"roles": ["user", "admin"]},
+    }
+    server, thing = make_server([FakeOIDC("oidc-user", ["user"], claims)])
+    path = f"/{thing.id}/max-intensity"
+    with pytest.warns(UserWarning):
+        server.add_property(
+            URL_path=path,
+            property=resource_at(server, path),
+            security_schemes=[FakeOIDC("oidc-admin", ["admin"], claims)],
+            override_default_security=True,
+            thing=thing,
+        )
+    return server, thing
+
+
+def properties_handler(server, thing, query: str, token: str, method: str = "GET", body: bytes = b""):
+    path = f"/{thing.id}/properties"
+    rule = rule_at(server, path)
+    headers = {"Authorization": f"Bearer {token}"}
+    if body:
+        headers["Content-Type"] = "application/json"
+    request = HTTPServerRequest(
+        method=method,
+        uri=f"{path}{query}",
+        headers=HTTPHeaders(headers),
+        body=body,
+        connection=MagicMock(),
+    )
+    return rule.target(server.app, request, **rule.target_kwargs)
+
+
+def test_multiple_properties_read_is_forbidden_when_one_property_needs_more():
+    server, thing = make_protected_server()
+    handler = properties_handler(server, thing, "?names=max_intensity,integration_time", "user-token")
+
+    assert asyncio.run(handler.is_property_access_allowed(write=False)) is False
+    assert handler.get_status() == 403
+
+
+def test_multiple_properties_read_of_open_properties_is_allowed():
+    server, thing = make_protected_server()
+    handler = properties_handler(server, thing, "?names=integration_time", "user-token")
+
+    assert asyncio.run(handler.is_property_access_allowed(write=False)) is True
+
+
+def test_reading_all_properties_is_forbidden_when_one_property_needs_more():
+    server, thing = make_protected_server()
+    handler = properties_handler(server, thing, "", "user-token")
+
+    assert asyncio.run(handler.is_property_access_allowed(write=False)) is False
+    assert handler.get_status() == 403
+
+
+def test_multiple_properties_read_is_allowed_with_the_required_scheme():
+    server, thing = make_protected_server()
+    handler = properties_handler(server, thing, "?names=max_intensity,integration_time", "admin-token")
+
+    assert asyncio.run(handler.is_property_access_allowed(write=False)) is True
+
+
+def test_multiple_properties_write_is_forbidden_when_one_property_needs_more():
+    server, thing = make_protected_server()
+    handler = properties_handler(
+        server,
+        thing,
+        "",
+        "user-token",
+        method="PUT",
+        body=b'{"max_intensity": 1, "integration_time": 2}',
+    )
+
+    assert asyncio.run(handler.is_property_access_allowed(write=True)) is False
+    assert handler.get_status() == 403
+
+
+def test_no_block_reply_fetch_skips_the_property_check():
+    server, thing = make_protected_server()
+    handler = properties_handler(server, thing, "?messageID=abc123", "user-token")
+
+    assert asyncio.run(handler.is_property_access_allowed(write=False)) is True
