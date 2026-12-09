@@ -267,12 +267,34 @@ class HTTPServer(BaseProtocolServer):
                 + f"from hololinked.server and do not reuse the port - {ex}"
             )
 
+    def _inject_security_schemes(
+        self,
+        kwargs: dict[str, Any],
+        security_schemes: list[Security] | None,
+        override_default_security: bool,
+    ) -> None:
+        if override_default_security and not security_schemes:
+            raise ValueError("override_default_security requires at least one security scheme")
+        if not security_schemes:
+            return
+        # injected only when an endpoint asks for it, handlers with an older initialize signature keep working
+        if override_default_security:
+            kwargs["security_schemes"] = list(security_schemes)
+            return
+        schemes = list(self.config.security_schemes or [])
+        for scheme in security_schemes:
+            if not any(scheme is known for known in schemes):
+                schemes.append(scheme)
+        kwargs["security_schemes"] = schemes
+
     def add_property(
         self,
         URL_path: str,
         property: Property | PropertyAffordance,
         http_methods: str | tuple[str, ...] = ("GET", "PUT"),
         handler: type[BaseHandler] = PropertyHandler,
+        security_schemes: list[Security] | None = None,
+        override_default_security: bool = False,
         **kwargs,
     ) -> None:
         """
@@ -289,6 +311,10 @@ class HTTPServer(BaseProtocolServer):
             unsupported operations. For example - for readonly property use ('GET', None, None) or ('GET',)
         handler: BaseHandler | PropertyHandler, optional
             custom handler for the property, otherwise the default handler will be used
+        security_schemes: list[Security], optional
+            security schemes of this endpoint, accepted in addition to the server's security schemes
+        override_default_security: bool, default `False`
+            if `True`, only `security_schemes` are accepted for this endpoint and the server's are ignored
         kwargs: dict
             additional keyword arguments to be passed to the handler's __init__
 
@@ -297,7 +323,8 @@ class HTTPServer(BaseProtocolServer):
         TypeError
             if `property` is not a `Property`/`PropertyAffordance`, or `handler` is not a `BaseHandler` subclass
         ValueError
-            if the read, write or delete HTTP method is not one the operation allows
+            if the read, write or delete HTTP method is not one the operation allows,
+            or if `override_default_security` is `True` without any `security_schemes`
         """
         if not isinstance(property, (Property, PropertyAffordance)):
             raise TypeError(f"property should be of type Property, given type {type(property)}")
@@ -321,6 +348,7 @@ class HTTPServer(BaseProtocolServer):
             raise ValueError("write method should be POST or PUT")
         if delete_http_method and delete_http_method != "DELETE":
             raise ValueError("delete method should be DELETE")
+        self._inject_security_schemes(kwargs, security_schemes, override_default_security)
         kwargs["resource"] = affordance
         kwargs["logger"] = self.logger
         kwargs["config"] = self.config
@@ -333,6 +361,8 @@ class HTTPServer(BaseProtocolServer):
         action: Action | ActionAffordance,
         http_method: str | tuple[str, ...] | None = "POST",
         handler: type[BaseHandler] = ActionHandler,
+        security_schemes: list[Security] | None = None,
+        override_default_security: bool = False,
         **kwargs,
     ) -> None:
         """
@@ -348,6 +378,10 @@ class HTTPServer(BaseProtocolServer):
             http method to be used for the action
         handler: BaseHandler | ActionHandler, optional
             custom handler for the action
+        security_schemes: list[Security], optional
+            security schemes of this endpoint, accepted in addition to the server's security schemes
+        override_default_security: bool, default `False`
+            if `True`, only `security_schemes` are accepted for this endpoint and the server's are ignored
         kwargs: dict
             additional keyword arguments to be passed to the handler's __init__
 
@@ -355,6 +389,8 @@ class HTTPServer(BaseProtocolServer):
         ------
         TypeError
             if `action` is not an `Action`/`ActionAffordance`, or `handler` is not a `BaseHandler` subclass
+        ValueError
+            if `override_default_security` is `True` without any `security_schemes`
         """
         if not isinstance(action, (Action, ActionAffordance)):
             raise TypeError(f"Given action should be of type Action or ActionAffordance, given type {type(action)}")
@@ -365,6 +401,7 @@ class HTTPServer(BaseProtocolServer):
             affordance = cast(ActionAffordance, action.to_metadata())
         else:
             affordance = action
+        self._inject_security_schemes(kwargs, security_schemes, override_default_security)
         kwargs["resource"] = affordance
         kwargs["config"] = self.config
         kwargs["logger"] = self.logger
@@ -376,6 +413,8 @@ class HTTPServer(BaseProtocolServer):
         URL_path: str,
         event: Event | EventAffordance | PropertyAffordance,
         handler: type[BaseHandler] = EventHandler,
+        security_schemes: list[Security] | None = None,
+        override_default_security: bool = False,
         **kwargs,
     ) -> None:
         """
@@ -389,6 +428,10 @@ class HTTPServer(BaseProtocolServer):
             Event (object) to be served or its JSON representation
         handler: BaseHandler | EventHandler, optional
             custom handler for the event
+        security_schemes: list[Security], optional
+            security schemes of this endpoint, accepted in addition to the server's security schemes
+        override_default_security: bool, default `False`
+            if `True`, only `security_schemes` are accepted for this endpoint and the server's are ignored
         kwargs: dict
             additional keyword arguments to be passed to the handler's __init__
 
@@ -396,6 +439,8 @@ class HTTPServer(BaseProtocolServer):
         ------
         TypeError
             if `event` is not an `Event`/`EventAffordance`, or `handler` is not a `BaseHandler` subclass
+        ValueError
+            if `override_default_security` is `True` without any `security_schemes`
         """
         if not isinstance(event, (Event, EventAffordance)) and (
             not isinstance(event, PropertyAffordance) or not event.observable
@@ -407,6 +452,7 @@ class HTTPServer(BaseProtocolServer):
             affordance = cast(EventAffordance, event.to_metadata())
         else:
             affordance = event
+        self._inject_security_schemes(kwargs, security_schemes, override_default_security)
         kwargs["resource"] = affordance
         kwargs["config"] = self.config
         kwargs["logger"] = self.logger

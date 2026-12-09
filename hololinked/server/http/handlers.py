@@ -69,6 +69,7 @@ class BaseHandler(RequestHandler):
         logger: structlog.stdlib.BoundLogger,
         thing: Thing,
         metadata: HandlerMetadata | None = None,
+        security_schemes: list[Security] | None = None,
     ) -> None:
         """
         Set up the handler with the affordance it serves and the server's runtime configuration.
@@ -81,6 +82,8 @@ class BaseHandler(RequestHandler):
             additional metadata about the resource, like allowed HTTP methods
         thing: Thing
             the `Thing` this handler serves
+        security_schemes: list[Security] | None
+            security schemes guarding this endpoint, the server's security schemes are used when `None`
         """
         from hololinked.server.http.config import HandlerMetadata
 
@@ -96,7 +99,7 @@ class BaseHandler(RequestHandler):
         self.thing: Thing = thing
         self.thing_id = self.resource.thing_id
         self.allowed_clients = self.config.allowed_clients
-        self.security_schemes = self.config.security_schemes
+        self.security_schemes = security_schemes if security_schemes is not None else self.config.security_schemes
         self.metadata = metadata or HandlerMetadata()
         self.userinfo: dict[str, Any] | None = None
 
@@ -678,7 +681,7 @@ class RWMultiplePropertiesHandler(ActionHandler):
         """Set up the handler with the affordances that read and write multiple properties."""
         self.read_properties_resource = kwargs.get("read_properties_resource", None)
         self.write_properties_resource = kwargs.get("write_properties_resource", None)
-        return super().initialize(resource, config, logger, thing, metadata)
+        return super().initialize(resource, config, logger, thing, metadata, kwargs.get("security_schemes"))
 
     async def get(self) -> None:
         """Read multiple properties, or fetch the reply of an earlier no-block read."""
@@ -727,6 +730,7 @@ class EventHandler(BaseHandler):
         logger: structlog.stdlib.BoundLogger,
         thing: Thing,
         metadata: HandlerMetadata | None = None,
+        security_schemes: list[Security] | None = None,
     ) -> None:
         """
         Set up the handler to stream events with a plain SSE data header.
@@ -736,7 +740,7 @@ class EventHandler(BaseHandler):
         RuntimeError
             If the `Thing` is not served by an event loop.
         """
-        super().initialize(resource, config, logger, thing, metadata)
+        super().initialize(resource, config, logger, thing, metadata, security_schemes)
         self.data_header = b"data: %s\n\n"
         if self.thing.eventloop is None:  # type gaurd, not a real logic
             raise RuntimeError("Thing is not served by an event loop")
@@ -826,9 +830,10 @@ class JPEGImageEventHandler(EventHandler):
         logger: structlog.stdlib.BoundLogger,
         thing: Thing,
         metadata: HandlerMetadata | None = None,
+        security_schemes: list[Security] | None = None,
     ) -> None:
         """Set up the handler to stream events with a base64 JPEG image SSE data header."""
-        super().initialize(resource, config, logger, thing, metadata)
+        super().initialize(resource, config, logger, thing, metadata, security_schemes)
         self.data_header = b"data:image/jpeg;base64,%s\n\n"
 
 
@@ -842,9 +847,10 @@ class PNGImageEventHandler(EventHandler):
         logger: structlog.stdlib.BoundLogger,
         thing: Thing,
         metadata: HandlerMetadata | None = None,
+        security_schemes: list[Security] | None = None,
     ) -> None:
         """Set up the handler to stream events with a base64 PNG image SSE data header."""
-        super().initialize(resource, config, logger, thing, metadata)
+        super().initialize(resource, config, logger, thing, metadata, security_schemes)
         self.data_header = b"data:image/png;base64,%s\n\n"
 
 
@@ -959,6 +965,7 @@ class ThingDescriptionHandler(BaseHandler):
         thing: Thing,
         owner_inst: HTTPServer,
         metadata: HandlerMetadata | None = None,
+        security_schemes: list[Security] | None = None,
     ) -> None:
         """Set up the handler along with the service that generates the Thing Description."""
         super().initialize(
@@ -967,6 +974,7 @@ class ThingDescriptionHandler(BaseHandler):
             logger=logger,
             metadata=metadata,
             thing=thing,
+            security_schemes=security_schemes,
         )
         self.thing_description = self.config.thing_description_service(
             resource=resource,
