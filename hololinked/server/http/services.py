@@ -331,20 +331,21 @@ class ThingDescriptionService:
             OIDCSecurityScheme,
         )
 
+        attrs = cast(Any, scheme)
         if isinstance(scheme, (BcryptBasicSecurity, Argon2BasicSecurity)):
             sec = BasicSecurityScheme()
-            sec.build(name=scheme.name, description=scheme.description)
+            sec.build(name=attrs.name, description=attrs.description)
             return sec
         if isinstance(scheme, APIKeySecurity):
             apikey = APIKeySecurityScheme()
-            apikey.build(name=scheme.name, description=scheme.description)
+            apikey.build(name=attrs.name, description=attrs.description)
             return apikey
         if isinstance(scheme, OIDCSecurity):
             oidc = OIDCSecurityScheme()
             oidc.build(
-                token_url=f"{scheme.issuer}/protocol/openid-connect/token",
-                name=scheme.name,
-                description=scheme.description,
+                token_url=f"{attrs.issuer}/protocol/openid-connect/token",
+                name=attrs.name,
+                description=attrs.description,
             )
             return oidc
         return None
