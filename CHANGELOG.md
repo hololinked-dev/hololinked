@@ -16,6 +16,8 @@ Release date format is YYYY-MM-DD.
 - API key authentication for ZMQ: pass `security_schemes=[APIKeySecurity(...)]` to the ZMQ server and `security=APIKeySecurity(value=...)` to `ClientFactory.zmq()`. The key is sent in the message header as `authorization: apikey <value>`. Failed requests are answered with a new `UNAUTHENTICATED` message type and raise `PermissionError` on the client. Feature not ready for TCP connections.
 - Fixes naming in security schemes in Thing Description.
 - param is no longer packaged with a repository, its a dependency named `descriptorkit`. `hololinked.param` discontinued.
+- HTTP security schemes per property, action and event: `HTTPServer.add_property`, `add_action` and `add_event` accept `security_schemes` and `override_default_security`. The endpoint's schemes are accepted in addition to the server's, or instead of them with `override_default_security=True`. Endpoint security also covers the change-event route of an observable property and reading or writing multiple properties, and shows up in the forms of the Thing Description.
+- Adding a route on a path that already exists replaces the earlier route, previously the first route stayed active and the later handler never ran.
 
 # [v0.6.0] - 2026-11-23
 

@@ -45,7 +45,7 @@ from hololinked.utils import format_exception_as_json, get_current_async_loop, u
 if TYPE_CHECKING:
     from hololinked.server.http.config import HandlerMetadata, RuntimeConfig
     from hololinked.server.http.server import HTTPServer
-
+    from hololinked.server.security import Security
 
 class LocalExecutionContext(msgspec.Struct):
     """Execution options that apply to a single HTTP request, parsed from its query arguments."""
@@ -57,6 +57,9 @@ class LocalExecutionContext(msgspec.Struct):
 class BaseHandler(RequestHandler):
     """Base request handler for running operations on the `Thing`."""
 
+    userinfo: dict[str, Any] | None = None
+    authenticated_scheme: Security | None = None
+    
     # Would be a Controller in layered architecture.
 
     def initialize(  # ty: ignore[invalid-method-override]
@@ -66,6 +69,7 @@ class BaseHandler(RequestHandler):
         logger: structlog.stdlib.BoundLogger,
         thing: Thing,
         metadata: HandlerMetadata | None = None,
+        security_schemes: list[Security] | None = None,
     ) -> None:
         """
         Set up the handler with the affordance it serves and the server's runtime configuration.
@@ -78,6 +82,8 @@ class BaseHandler(RequestHandler):
             additional metadata about the resource, like allowed HTTP methods
         thing: Thing
             the `Thing` this handler serves
+        security_schemes: list[Security] | None
+            security schemes guarding this endpoint, the server's security schemes are used when `None`
         """
         from hololinked.server.http.config import HandlerMetadata
 
@@ -93,7 +99,7 @@ class BaseHandler(RequestHandler):
         self.thing: Thing = thing
         self.thing_id = self.resource.thing_id
         self.allowed_clients = self.config.allowed_clients
-        self.security_schemes = self.config.security_schemes
+        self.security_schemes = security_schemes if security_schemes is not None else self.config.security_schemes
         self.metadata = metadata or HandlerMetadata()
         self.userinfo: dict[str, Any] | None = None
 
@@ -190,25 +196,33 @@ class BaseHandler(RequestHandler):
                         return True
         # 3. JWT from OIDC
         if authorization_header and "bearer " in authorization_header[:10].lower():  # bearer <bla-bla>
+            forbidden = None
             for security_scheme in self.security_schemes or []:
-                if isinstance(security_scheme, OIDCSecurity):
-                    try:
-                        self.logger.info(
-                            "authenticating client with OIDC JWT",
-                            origin=self.request.headers.get("Origin"),
-                            security_scheme=security_scheme.__class__.__name__,
-                        )
-                        jwt = authorization_header.split(maxsplit=1)[1]
-                        self.userinfo = security_scheme.userinfo(jwt)  # ty: ignore[unresolved-attribute]
-                        if not self.userinfo:
-                            continue
-                        authenticated = True
-                    except Exception as ex:
-                        self.logger.error(f"error while authenticating client with OIDC JWT - {str(ex)}")
-                    if authenticated:
-                        return True
+                if not isinstance(security_scheme, OIDCSecurity):
+                    continue
+                try:
+                    self.logger.info(
+                        "authenticating client with OIDC JWT",
+                        origin=self.request.headers.get("Origin"),
+                        security_scheme=security_scheme.__class__.__name__,
+                    )
+                    jwt = authorization_header.split(maxsplit=1)[1]
+                    userinfo = security_scheme.userinfo(jwt)  # ty: ignore[unresolved-attribute]
+                except Exception as ex:
+                    self.logger.error(f"error while authenticating client with OIDC JWT - {str(ex)}")
+                    continue
+                if not userinfo:
+                    continue
+                if security_scheme.user_has_role(userinfo):  # ty: ignore[unresolved-attribute]
+                    self.userinfo = userinfo
+                    self.authenticated_scheme = security_scheme
+                    return True
+                forbidden = forbidden or (security_scheme, userinfo)
+            if forbidden:
+                # authenticated by a scheme, but no scheme grants a role - is_authorized() turns this into a 403
+                self.authenticated_scheme, self.userinfo = forbidden
+                return True
         return authenticated
-
     async def is_authorized(self) -> bool:
         """
         Enforces authorization using the defined security schemes, freshly computed everytime.
@@ -222,9 +236,9 @@ class BaseHandler(RequestHandler):
         """
         if not self.userinfo:
             return True
-        for security_scheme in self.security_schemes or []:
-            if isinstance(security_scheme, OIDCSecurity):
-                return security_scheme.user_has_role(self.userinfo)  # ty: ignore[unresolved-attribute]
+        scheme = self.authenticated_scheme
+        if isinstance(scheme, OIDCSecurity):
+            return scheme.user_has_role(self.userinfo)  # ty: ignore[unresolved-attribute]
         return False
 
     def set_access_control_allow_headers(self) -> None:
@@ -667,11 +681,72 @@ class RWMultiplePropertiesHandler(ActionHandler):
         """Set up the handler with the affordances that read and write multiple properties."""
         self.read_properties_resource = kwargs.get("read_properties_resource", None)
         self.write_properties_resource = kwargs.get("write_properties_resource", None)
-        return super().initialize(resource, config, logger, thing, metadata)
+        self.server = kwargs.get("owner_inst", None)
+        return super().initialize(resource, config, logger, thing, metadata, kwargs.get("security_schemes"))
+
+    def _requested_property_names(self, write: bool) -> list[str]:
+        _, _, _, query_payload = self.get_execution_parameters()
+        if write:
+            body, _ = self.get_request_payload()
+            values = (body if body.value else query_payload).deserialize()
+        else:
+            values = query_payload.deserialize()
+        if not values:
+            return [] if write else list(self.thing.properties.remote_objects)
+        if not isinstance(values, dict):
+            return []
+        if write or "names" not in values:
+            return [name for name in values if isinstance(name, str)]
+        names = values["names"]
+        if isinstance(names, str):
+            return names.split(",")
+        if isinstance(names, (list, tuple)):
+            return [name for name in names if isinstance(name, str)]
+        return []
+
+    async def is_property_access_allowed(self, write: bool) -> bool:
+        """
+        Check the client against the security schemes of every property the request touches.
+
+        Parameters
+        ----------
+        write: bool
+            whether the names come from the request body (write) or from the query (read)
+
+        Returns
+        -------
+        bool
+            `True` if the client satisfies the schemes of all touched properties, `False` if a
+            400/401/403 was already set on the response
+        """
+        if self.server is None or self.message_id is not None:
+            return True
+        try:
+            names = self._requested_property_names(write)
+        except Exception as ex:
+            self.logger.error(f"error while decoding request - {ex!s}")
+            self.set_status(400, f"error while decoding request - {ex!s}")
+            return False
+        scheme_sets = {}
+        for name in names:
+            schemes = self.server.router.property_security_schemes(self.thing_id, name)
+            if schemes:
+                scheme_sets[tuple(id(scheme) for scheme in schemes)] = schemes
+        server_schemes = self.security_schemes
+        try:
+            for schemes in scheme_sets.values():
+                self.security_schemes = schemes
+                self.userinfo = None
+                self.authenticated_scheme = None
+                if not await self.has_access_control():
+                    return False
+        finally:
+            self.security_schemes = server_schemes
+        return True
 
     async def get(self) -> None:
         """Read multiple properties, or fetch the reply of an earlier no-block read."""
-        if await self.is_method_allowed("GET"):
+        if await self.is_method_allowed("GET") and await self.is_property_access_allowed(write=False):
             self.set_custom_default_headers()
             self.resource = self.read_properties_resource
             if self.message_id is not None:
@@ -688,7 +763,7 @@ class RWMultiplePropertiesHandler(ActionHandler):
 
     async def put(self) -> None:
         """Write multiple properties."""
-        if await self.is_method_allowed("PUT"):
+        if await self.is_method_allowed("PUT") and await self.is_property_access_allowed(write=True):
             self.set_custom_default_headers()
             self.resource = self.write_properties_resource
             await self.handle_through_thing(Operations.invokeaction)
@@ -696,7 +771,7 @@ class RWMultiplePropertiesHandler(ActionHandler):
 
     async def patch(self) -> None:  # ty: ignore[invalid-method-override]
         """Write multiple properties."""
-        if await self.is_method_allowed("PATCH"):
+        if await self.is_method_allowed("PATCH") and await self.is_property_access_allowed(write=True):
             self.set_custom_default_headers()
             self.resource = self.write_properties_resource
             await self.handle_through_thing(Operations.invokeaction)
@@ -716,6 +791,7 @@ class EventHandler(BaseHandler):
         logger: structlog.stdlib.BoundLogger,
         thing: Thing,
         metadata: HandlerMetadata | None = None,
+        security_schemes: list[Security] | None = None,
     ) -> None:
         """
         Set up the handler to stream events with a plain SSE data header.
@@ -725,7 +801,7 @@ class EventHandler(BaseHandler):
         RuntimeError
             If the `Thing` is not served by an event loop.
         """
-        super().initialize(resource, config, logger, thing, metadata)
+        super().initialize(resource, config, logger, thing, metadata, security_schemes)
         self.data_header = b"data: %s\n\n"
         if self.thing.eventloop is None:  # type gaurd, not a real logic
             raise RuntimeError("Thing is not served by an event loop")
@@ -815,9 +891,10 @@ class JPEGImageEventHandler(EventHandler):
         logger: structlog.stdlib.BoundLogger,
         thing: Thing,
         metadata: HandlerMetadata | None = None,
+        security_schemes: list[Security] | None = None,
     ) -> None:
         """Set up the handler to stream events with a base64 JPEG image SSE data header."""
-        super().initialize(resource, config, logger, thing, metadata)
+        super().initialize(resource, config, logger, thing, metadata, security_schemes)
         self.data_header = b"data:image/jpeg;base64,%s\n\n"
 
 
@@ -831,9 +908,10 @@ class PNGImageEventHandler(EventHandler):
         logger: structlog.stdlib.BoundLogger,
         thing: Thing,
         metadata: HandlerMetadata | None = None,
+        security_schemes: list[Security] | None = None,
     ) -> None:
         """Set up the handler to stream events with a base64 PNG image SSE data header."""
-        super().initialize(resource, config, logger, thing, metadata)
+        super().initialize(resource, config, logger, thing, metadata, security_schemes)
         self.data_header = b"data:image/png;base64,%s\n\n"
 
 
@@ -948,6 +1026,7 @@ class ThingDescriptionHandler(BaseHandler):
         thing: Thing,
         owner_inst: HTTPServer,
         metadata: HandlerMetadata | None = None,
+        security_schemes: list[Security] | None = None,
     ) -> None:
         """Set up the handler along with the service that generates the Thing Description."""
         super().initialize(
@@ -956,6 +1035,7 @@ class ThingDescriptionHandler(BaseHandler):
             logger=logger,
             metadata=metadata,
             thing=thing,
+            security_schemes=security_schemes,
         )
         self.thing_description = self.config.thing_description_service(
             resource=resource,

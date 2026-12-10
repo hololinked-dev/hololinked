@@ -1,6 +1,7 @@
 """HTTP(s) server exposing `Thing`s over HTTP 1.1, along with its application router."""
 
 import asyncio
+import inspect
 import socket
 import ssl
 import warnings
@@ -267,12 +268,38 @@ class HTTPServer(BaseProtocolServer):
                 + f"from hololinked.server and do not reuse the port - {ex}"
             )
 
+    def _inject_security_schemes(
+        self,
+        handler: type[BaseHandler],
+        kwargs: dict[str, Any],
+        security_schemes: list[Security] | None,
+        override_default_security: bool,
+    ) -> None:
+        if override_default_security and not security_schemes:
+            raise ValueError("override_default_security requires at least one security scheme")
+        if not security_schemes:
+            return
+        parameters = inspect.signature(handler.initialize).parameters.values()
+        if not any(p.name == "security_schemes" or p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters):
+            raise TypeError(f"handler {handler.__name__} must accept security_schemes in its initialize method")
+        # injected only when an endpoint asks for it, handlers with an older initialize signature keep working
+        if override_default_security:
+            kwargs["security_schemes"] = list(security_schemes)
+            return
+        schemes = list(self.config.security_schemes or [])
+        for scheme in security_schemes:
+            if not any(scheme is known for known in schemes):
+                schemes.append(scheme)
+        kwargs["security_schemes"] = schemes
+
     def add_property(
         self,
         URL_path: str,
         property: Property | PropertyAffordance,
         http_methods: str | tuple[str, ...] = ("GET", "PUT"),
         handler: type[BaseHandler] = PropertyHandler,
+        security_schemes: list[Security] | None = None,
+        override_default_security: bool = False,
         **kwargs,
     ) -> None:
         """
@@ -289,6 +316,10 @@ class HTTPServer(BaseProtocolServer):
             unsupported operations. For example - for readonly property use ('GET', None, None) or ('GET',)
         handler: BaseHandler | PropertyHandler, optional
             custom handler for the property, otherwise the default handler will be used
+        security_schemes: list[Security], optional
+            security schemes of this endpoint, accepted in addition to the server's security schemes
+        override_default_security: bool, default `False`
+            if `True`, only `security_schemes` are accepted for this endpoint and the server's are ignored
         kwargs: dict
             additional keyword arguments to be passed to the handler's __init__
 
@@ -297,7 +328,8 @@ class HTTPServer(BaseProtocolServer):
         TypeError
             if `property` is not a `Property`/`PropertyAffordance`, or `handler` is not a `BaseHandler` subclass
         ValueError
-            if the read, write or delete HTTP method is not one the operation allows
+            if the read, write or delete HTTP method is not one the operation allows,
+            or if `override_default_security` is `True` without any `security_schemes`
         """
         if not isinstance(property, (Property, PropertyAffordance)):
             raise TypeError(f"property should be of type Property, given type {type(property)}")
@@ -321,11 +353,16 @@ class HTTPServer(BaseProtocolServer):
             raise ValueError("write method should be POST or PUT")
         if delete_http_method and delete_http_method != "DELETE":
             raise ValueError("delete method should be DELETE")
+        self._inject_security_schemes(handler, kwargs, security_schemes, override_default_security)
         kwargs["resource"] = affordance
         kwargs["logger"] = self.logger
         kwargs["config"] = self.config
         kwargs["metadata"] = HandlerMetadata(http_methods=http_methods)
-        self.router.add_rule(affordance=affordance, URL_path=URL_path, handler=handler, kwargs=kwargs)
+        URL_path = self.router.add_rule(affordance=affordance, URL_path=URL_path, handler=handler, kwargs=kwargs)
+        if affordance.observable and "security_schemes" in kwargs:
+            self.router.apply_security_to_change_event(
+                affordance, f"{URL_path}/change-event", kwargs["security_schemes"]
+            )
 
     def add_action(
         self,
@@ -333,6 +370,8 @@ class HTTPServer(BaseProtocolServer):
         action: Action | ActionAffordance,
         http_method: str | tuple[str, ...] | None = "POST",
         handler: type[BaseHandler] = ActionHandler,
+        security_schemes: list[Security] | None = None,
+        override_default_security: bool = False,
         **kwargs,
     ) -> None:
         """
@@ -348,6 +387,10 @@ class HTTPServer(BaseProtocolServer):
             http method to be used for the action
         handler: BaseHandler | ActionHandler, optional
             custom handler for the action
+        security_schemes: list[Security], optional
+            security schemes of this endpoint, accepted in addition to the server's security schemes
+        override_default_security: bool, default `False`
+            if `True`, only `security_schemes` are accepted for this endpoint and the server's are ignored
         kwargs: dict
             additional keyword arguments to be passed to the handler's __init__
 
@@ -355,6 +398,8 @@ class HTTPServer(BaseProtocolServer):
         ------
         TypeError
             if `action` is not an `Action`/`ActionAffordance`, or `handler` is not a `BaseHandler` subclass
+        ValueError
+            if `override_default_security` is `True` without any `security_schemes`
         """
         if not isinstance(action, (Action, ActionAffordance)):
             raise TypeError(f"Given action should be of type Action or ActionAffordance, given type {type(action)}")
@@ -365,6 +410,7 @@ class HTTPServer(BaseProtocolServer):
             affordance = cast(ActionAffordance, action.to_metadata())
         else:
             affordance = action
+        self._inject_security_schemes(handler, kwargs, security_schemes, override_default_security)
         kwargs["resource"] = affordance
         kwargs["config"] = self.config
         kwargs["logger"] = self.logger
@@ -376,6 +422,8 @@ class HTTPServer(BaseProtocolServer):
         URL_path: str,
         event: Event | EventAffordance | PropertyAffordance,
         handler: type[BaseHandler] = EventHandler,
+        security_schemes: list[Security] | None = None,
+        override_default_security: bool = False,
         **kwargs,
     ) -> None:
         """
@@ -389,6 +437,10 @@ class HTTPServer(BaseProtocolServer):
             Event (object) to be served or its JSON representation
         handler: BaseHandler | EventHandler, optional
             custom handler for the event
+        security_schemes: list[Security], optional
+            security schemes of this endpoint, accepted in addition to the server's security schemes
+        override_default_security: bool, default `False`
+            if `True`, only `security_schemes` are accepted for this endpoint and the server's are ignored
         kwargs: dict
             additional keyword arguments to be passed to the handler's __init__
 
@@ -396,6 +448,8 @@ class HTTPServer(BaseProtocolServer):
         ------
         TypeError
             if `event` is not an `Event`/`EventAffordance`, or `handler` is not a `BaseHandler` subclass
+        ValueError
+            if `override_default_security` is `True` without any `security_schemes`
         """
         if not isinstance(event, (Event, EventAffordance)) and (
             not isinstance(event, PropertyAffordance) or not event.observable
@@ -407,6 +461,7 @@ class HTTPServer(BaseProtocolServer):
             affordance = cast(EventAffordance, event.to_metadata())
         else:
             affordance = event
+        self._inject_security_schemes(handler, kwargs, security_schemes, override_default_security)
         kwargs["resource"] = affordance
         kwargs["config"] = self.config
         kwargs["logger"] = self.logger
@@ -451,12 +506,12 @@ class ApplicationRouter:
         URL_path: str,
         handler: Type[BaseHandler],
         kwargs: dict[str, Any],
-    ) -> None:
+    ) -> str:
         """
         Add rule to the application router.
 
-        Note that this method will replace existing rules and can duplicate
-        endpoints for an affordance without checks (i.e. you could technically add two different endpoints for the
+        Note that this method replaces any existing rule registered for the same URL path. Different URL paths
+        can still point to the same affordance (i.e. you could technically add two different endpoints for the
         same affordance).
 
         Parameters
@@ -470,46 +525,46 @@ class ApplicationRouter:
         kwargs: dict[str, Any]
             additional keyword arguments to be passed to the handler's __init__
 
+        Returns
+        -------
+        str
+            the URL path the rule was registered under, including the thing id prefix
+
         Raises
         ------
         RuntimeError
             if the affordance carries neither a thing id nor a thing class to route it under
         """
-        for rule in self.app.wildcard_router.rules:
-            if rule.matcher == URL_path:
+        thing_id = getattr(affordance, "thing_id", None)
+        if thing_id:
+            if not URL_path.startswith(f"/{thing_id}"):
                 warnings.warn(
-                    f"URL path {URL_path} already exists in the router -"
-                    + f" replacing it for {affordance.what} {affordance.name}",
-                    category=UserWarning,
-                )
-        for rule in self._pending_rules:
-            if rule[0] == URL_path:
-                warnings.warn(
-                    f"URL path {URL_path} already exists in the pending rules -"
-                    + f" replacing it for {affordance.what} {affordance.name}",
-                    category=UserWarning,
-                )
-        if getattr(affordance, "thing_id", None):
-            if not URL_path.startswith(f"/{affordance.thing_id}"):
-                warnings.warn(
-                    f"URL path {URL_path} does not start with the thing id {affordance.thing_id},"
-                    + f" adding it to the path, new path = {f'/{affordance.thing_id}{URL_path}'}. "
+                    f"URL path {URL_path} does not start with the thing id {thing_id},"
+                    + f" adding it to the path, new path = {f'/{thing_id}{URL_path}'}. "
                     + " This warning can be usually safely ignored."
                 )
-                URL_path = f"/{affordance.thing_id}{URL_path}"
+                URL_path = f"/{thing_id}{URL_path}"
+        elif affordance.thing_cls is None:
+            raise RuntimeError("object has no thing id or thing class associated with it, cannot add rule")
+
+        replaced, replaced_pending = self._remove_existing_rules(affordance, URL_path)
+
+        if thing_id:
             self.logger.info(
-                f"adding rule for {affordance.what} {affordance.name} at path {URL_path}"
-                + f" for thing id {affordance.thing_id}"
+                f"adding rule for {affordance.what} {affordance.name} at path {URL_path} for thing id {thing_id}"
             )
             self.app.wildcard_router.add_rules([(URL_path, handler, kwargs)])
-        elif affordance.thing_cls is not None:
+            if replaced is not None:
+                rules = self.app.wildcard_router.rules
+                rules.insert(replaced, rules.pop())
+        else:
             self.logger.info(
                 f"adding pending rule for {affordance.what} {affordance.name} at path {URL_path}"
                 + f" for thing class {affordance.thing_cls.__name__}, probably no forms exist yet."
             )
             self._pending_rules.append((URL_path, handler, kwargs))
-        else:
-            raise RuntimeError("object has no thing id or thing class associated with it, cannot add rule")
+            if replaced_pending is not None:
+                self._pending_rules.insert(replaced_pending, self._pending_rules.pop())
         """
         for handler based tornado rule matcher, the Rule object has following
         signature
@@ -536,6 +591,89 @@ class ApplicationRouter:
         BaseHandler is the base handler of this package for interaction affordances
         resource goes into target kwargs which is needed for the handler to work correctly
         """
+        return URL_path
+
+    def _remove_existing_rules(
+        self,
+        affordance: PropertyAffordance | ActionAffordance | EventAffordance,
+        URL_path: str,
+    ) -> tuple[int | None, int | None]:
+        path = URL_path.rstrip("$")
+        rules = self.app.wildcard_router.rules
+        stale = [
+            index
+            for index, rule in enumerate(rules)
+            if getattr(getattr(rule.matcher, "regex", None), "pattern", "").rstrip("$") == path
+        ]
+        stale_pending = [index for index, rule in enumerate(self._pending_rules) if rule[0].rstrip("$") == path]
+        if not stale and not stale_pending:
+            return None, None
+        warnings.warn(
+            f"URL path {URL_path} already exists in the router -"
+            + f" replacing it for {affordance.what} {affordance.name}",
+            category=UserWarning,
+        )
+        # lookups by affordance take the first rule of that affordance, and the route of an observable property
+        # must stay ahead of its change-event route, so the replacement takes over the position of what it replaces
+        position = stale[0] if stale else None
+        pending_position = stale_pending[0] if stale_pending else None
+        # in place, tornado's router iterates this very list and the first match wins
+        for index in reversed(stale):
+            del rules[index]
+        for index in reversed(stale_pending):
+            del self._pending_rules[index]
+        return position, pending_position
+
+    def endpoint_security_schemes(self, thing_id: str) -> list[Security]:
+        """
+        Get every security scheme injected into a handler of a `Thing`, without duplicates.
+
+        Returns
+        -------
+        list[Security]
+            the security schemes of the routes of the `Thing`, in the order they were registered
+        """
+        schemes: list[Security] = []
+        for rule in self.app.wildcard_router.rules:
+            if getattr(rule.target_kwargs.get("resource"), "thing_id", None) != thing_id:
+                continue
+            for scheme in rule.target_kwargs.get("security_schemes") or []:
+                if not any(scheme is known for known in schemes):
+                    schemes.append(scheme)
+        return schemes
+
+    def property_security_schemes(self, thing_id: str, name: str) -> list[Security] | None:
+        """
+        Get the security schemes injected into the handler that serves a property.
+
+        Returns
+        -------
+        list[Security] | None
+            the schemes of the property's own route, `None` when it relies on the server's security schemes
+        """
+        for rule in self.app.wildcard_router.rules:
+            resource = rule.target_kwargs.get("resource")
+            if (
+                isinstance(resource, PropertyAffordance)
+                and resource.thing_id == thing_id
+                and resource.name == name
+                and not issubklass(rule.target, EventHandler)
+            ):
+                return rule.target_kwargs.get("security_schemes")
+        return None
+
+    def apply_security_to_change_event(
+        self,
+        affordance: PropertyAffordance,
+        URL_path: str,
+        security_schemes: list[Security],
+    ) -> None:
+        """Mirror the endpoint security of an observable property onto its change-event route."""
+        path = URL_path.rstrip("$")
+        for rule in self.app.wildcard_router.rules:
+            pattern = getattr(getattr(rule.matcher, "regex", None), "pattern", "")
+            if pattern.rstrip("$") == path and rule.target_kwargs.get("resource") == affordance:
+                rule.target_kwargs["security_schemes"] = security_schemes
 
     # can add multiple properties, actions and events at once
     def add_interaction_affordances(
@@ -644,6 +782,7 @@ class ApplicationRouter:
             handler=self.server.config.RW_multiple_properties_handler,
             read_properties_resource=read_properties,
             write_properties_resource=write_properties,
+            owner_inst=self.server,
             thing=thing,
         )
 
