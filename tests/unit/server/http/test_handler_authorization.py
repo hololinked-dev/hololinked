@@ -292,7 +292,7 @@ def test_multiple_properties_read_is_forbidden_when_one_property_needs_more():
     server, thing = make_protected_server()
     handler = properties_handler(server, thing, "?names=max_intensity,integration_time", "user-token")
 
-    assert asyncio.run(handler.is_property_access_allowed(write=False)) is False
+    assert asyncio.run(handler.has_access_control()) is False
     assert handler.get_status() == 403
 
 
@@ -300,14 +300,14 @@ def test_multiple_properties_read_of_open_properties_is_allowed():
     server, thing = make_protected_server()
     handler = properties_handler(server, thing, "?names=integration_time", "user-token")
 
-    assert asyncio.run(handler.is_property_access_allowed(write=False)) is True
+    assert asyncio.run(handler.has_access_control()) is True
 
 
 def test_reading_all_properties_is_forbidden_when_one_property_needs_more():
     server, thing = make_protected_server()
     handler = properties_handler(server, thing, "", "user-token")
 
-    assert asyncio.run(handler.is_property_access_allowed(write=False)) is False
+    assert asyncio.run(handler.has_access_control()) is False
     assert handler.get_status() == 403
 
 
@@ -315,7 +315,7 @@ def test_multiple_properties_read_is_allowed_with_the_required_scheme():
     server, thing = make_protected_server()
     handler = properties_handler(server, thing, "?names=max_intensity,integration_time", "admin-token")
 
-    assert asyncio.run(handler.is_property_access_allowed(write=False)) is True
+    assert asyncio.run(handler.has_access_control()) is True
 
 
 def test_multiple_properties_write_is_forbidden_when_one_property_needs_more():
@@ -329,7 +329,7 @@ def test_multiple_properties_write_is_forbidden_when_one_property_needs_more():
         body=b'{"max_intensity": 1, "integration_time": 2}',
     )
 
-    assert asyncio.run(handler.is_property_access_allowed(write=True)) is False
+    assert asyncio.run(handler.has_access_control()) is False
     assert handler.get_status() == 403
 
 
@@ -337,4 +337,4 @@ def test_no_block_reply_fetch_skips_the_property_check():
     server, thing = make_protected_server()
     handler = properties_handler(server, thing, "?messageID=abc123", "user-token")
 
-    assert asyncio.run(handler.is_property_access_allowed(write=False)) is True
+    assert asyncio.run(handler.has_access_control()) is True

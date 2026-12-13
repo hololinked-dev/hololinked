@@ -27,10 +27,8 @@ from hololinked.server.security import (
 
 
 if TYPE_CHECKING:
-    from hololinked.metadata.wot.security_definitions import SecurityScheme
     from hololinked.server.http.config import RuntimeConfig
     from hololinked.server.http.server import HTTPServer
-    from hololinked.server.security import Security
 
 
 class ThingDescriptionService:
@@ -132,7 +130,7 @@ class ThingDescriptionService:
                 )
                 dependencies = self.server.router.get_injected_dependencies(affordance)
                 http_methods = dependencies.get("metadata", HandlerMetadata()).http_methods  # type: tuple[str]
-                security = self._security_names(dependencies.get("security_schemes"))
+                security = [scheme.name for scheme in dependencies.get("security_schemes") or []] or None
             except ValueError as ex:
                 if ignore_errors:
                     self.logger.warning(f"could not get HTTP methods for property {name}, skipping...")
@@ -206,7 +204,7 @@ class ThingDescriptionService:
                 )
                 dependencies = self.server.router.get_injected_dependencies(affordance)
                 http_methods = dependencies.get("metadata", HandlerMetadata()).http_methods  # type: tuple[str]
-                security = self._security_names(dependencies.get("security_schemes"))
+                security = [scheme.name for scheme in dependencies.get("security_schemes") or []] or None
             except ValueError as ex:
                 if ignore_errors:
                     self.logger.warning(f"could not get HTTP methods for action {name}, skipping...")
@@ -266,7 +264,7 @@ class ThingDescriptionService:
                 http_methods = dependencies.get(
                     "metadata", HandlerMetadata(http_methods=("GET",))
                 ).http_methods  # type: tuple[str]
-                security = self._security_names(dependencies.get("security_schemes"))
+                security = [scheme.name for scheme in dependencies.get("security_schemes") or []] or None
             except ValueError as ex:
                 if ignore_errors:
                     self.logger.warning(f"could not get HTTP methods for event {name}, skipping...")
@@ -324,73 +322,47 @@ class ThingDescriptionService:
         writemultipleproperties.contentType = "application/json"
         forms.append(writemultipleproperties.json())
 
-    def _security_definition(self, scheme: Security) -> SecurityScheme | None:
+    def add_security_definitions(self, TD: dict[str, JSONSerializable]) -> None:
+        """Adds security definitions to the TD, including the ones of endpoint level security schemes."""
         from hololinked.metadata.wot.security_definitions import (
             APIKeySecurityScheme,
             BasicSecurityScheme,
+            NoSecurityScheme,
             OIDCSecurityScheme,
         )
-
-        attrs = cast(Any, scheme)
-        if isinstance(scheme, (BcryptBasicSecurity, Argon2BasicSecurity)):
-            sec = BasicSecurityScheme()
-            sec.build(name=attrs.name, description=attrs.description)
-            return sec
-        if isinstance(scheme, APIKeySecurity):
-            apikey = APIKeySecurityScheme()
-            apikey.build(name=attrs.name, description=attrs.description)
-            return apikey
-        if isinstance(scheme, OIDCSecurity):
-            oidc = OIDCSecurityScheme()
-            oidc.build(
-                token_url=f"{attrs.issuer}/protocol/openid-connect/token",
-                name=attrs.name,
-                description=attrs.description,
-            )
-            return oidc
-        return None
-
-    def _security_names(self, schemes: list[Security] | None) -> list[str] | None:
-        if not schemes:
-            return None
-        definitions = [self._security_definition(scheme) for scheme in schemes]
-        names = [definition.name for definition in definitions if definition is not None]
-        return names or None
-
-    @staticmethod
-    def _define_security(definitions: dict[str, JSONSerializable], definition: SecurityScheme) -> None:
-        known = definitions.get(definition.name)
-        if known is not None and known != definition.json():
-            raise ValueError(
-                f"security schemes named {definition.name} have different definitions, give each scheme its own name"
-            )
-        definitions[definition.name] = definition.json()
-
-    def add_security_definitions(self, TD: dict[str, JSONSerializable]) -> None:
-        """Adds security definitions to the TD, including the ones of endpoint level security schemes."""
-        from hololinked.metadata.wot.security_definitions import NoSecurityScheme
 
         security_definitions = dict()  # type: dict[str, JSONSerializable]
         security = []  # type: list[JSONSerializable]
         TD["securityDefinitions"] = security_definitions
         TD["security"] = security
 
-        if not self.server.config.security_schemes:
+        server_schemes = self.server.config.security_schemes or []
+        if not server_schemes:
             nosec = NoSecurityScheme()
             nosec.build()
             security.append(nosec.name)
             security_definitions[nosec.name] = nosec.json()
 
-        for scheme in self.server.config.security_schemes or []:
-            definition = self._security_definition(scheme)
-            if definition is not None:
-                self._define_security(security_definitions, definition)
+        for index, scheme in enumerate([*server_schemes, *self.server.router.registered_security_schemes(self.thing.id)]):
+            attrs = cast(Any, scheme)
+            if isinstance(scheme, (BcryptBasicSecurity, Argon2BasicSecurity)):
+                definition = BasicSecurityScheme()
+                definition.build(name=attrs.name, description=attrs.description)
+            elif isinstance(scheme, APIKeySecurity):
+                definition = APIKeySecurityScheme()
+                definition.build(name=attrs.name, description=attrs.description)
+            elif isinstance(scheme, OIDCSecurity):
+                definition = OIDCSecurityScheme()
+                definition.build(
+                    token_url=f"{attrs.issuer}/protocol/openid-connect/token",
+                    name=attrs.name,
+                    description=attrs.description,
+                )
+            else:
+                continue
+            security_definitions[definition.name] = definition.json()
+            if index < len(server_schemes):
                 security.append(definition.name)
-
-        for scheme in self.server.router.endpoint_security_schemes(self.thing.id):
-            definition = self._security_definition(scheme)
-            if definition is not None:
-                self._define_security(security_definitions, definition)
 
     def add_links(self, TD: dict[str, JSONSerializable]) -> None:
         """Adds custom links to the TD, override this in subclass."""

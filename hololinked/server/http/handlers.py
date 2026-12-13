@@ -57,8 +57,8 @@ class LocalExecutionContext(msgspec.Struct):
 class BaseHandler(RequestHandler):
     """Base request handler for running operations on the `Thing`."""
 
-    userinfo: dict[str, Any] | None = None
-    authenticated_scheme: Security | None = None
+    userinfo: dict[str, Any] | None
+    authenticated_scheme: Security | None
     
     # Would be a Controller in layered architecture.
 
@@ -101,7 +101,8 @@ class BaseHandler(RequestHandler):
         self.allowed_clients = self.config.allowed_clients
         self.security_schemes = security_schemes if security_schemes is not None else self.config.security_schemes
         self.metadata = metadata or HandlerMetadata()
-        self.userinfo: dict[str, Any] | None = None
+        self.userinfo = None
+        self.authenticated_scheme = None
 
     async def has_access_control(self) -> bool:
         """
@@ -196,7 +197,6 @@ class BaseHandler(RequestHandler):
                         return True
         # 3. JWT from OIDC
         if authorization_header and "bearer " in authorization_header[:10].lower():  # bearer <bla-bla>
-            forbidden = None
             for security_scheme in self.security_schemes or []:
                 if not isinstance(security_scheme, OIDCSecurity):
                     continue
@@ -213,16 +213,16 @@ class BaseHandler(RequestHandler):
                     continue
                 if not userinfo:
                     continue
+                if self.authenticated_scheme is None:
+                    # the first scheme that accepts the token is kept, so that a token to which no scheme grants a
+                    # role ends in a 403 from is_authorized() and not in a 401
+                    self.authenticated_scheme, self.userinfo = security_scheme, userinfo
                 if security_scheme.user_has_role(userinfo):  # ty: ignore[unresolved-attribute]
-                    self.userinfo = userinfo
-                    self.authenticated_scheme = security_scheme
+                    self.authenticated_scheme, self.userinfo = security_scheme, userinfo
                     return True
-                forbidden = forbidden or (security_scheme, userinfo)
-            if forbidden:
-                # authenticated by a scheme, but no scheme grants a role - is_authorized() turns this into a 403
-                self.authenticated_scheme, self.userinfo = forbidden
-                return True
+            authenticated = self.authenticated_scheme is not None
         return authenticated
+
     async def is_authorized(self) -> bool:
         """
         Enforces authorization using the defined security schemes, freshly computed everytime.
@@ -684,7 +684,20 @@ class RWMultiplePropertiesHandler(ActionHandler):
         self.server = kwargs.get("owner_inst", None)
         return super().initialize(resource, config, logger, thing, metadata, kwargs.get("security_schemes"))
 
-    def _requested_property_names(self, write: bool) -> list[str]:
+    def requested_property_names(self, write: bool) -> list[str]:
+        """
+        Get the names of the properties the request reads or writes.
+
+        Parameters
+        ----------
+        write: bool
+            whether the names come from the request body (write) or from the query (read)
+
+        Returns
+        -------
+        list[str]
+            the names the request touches, every remote property when a read names none
+        """
         _, _, _, query_payload = self.get_execution_parameters()
         if write:
             body, _ = self.get_request_payload()
@@ -704,25 +717,28 @@ class RWMultiplePropertiesHandler(ActionHandler):
             return [name for name in names if isinstance(name, str)]
         return []
 
-    async def is_property_access_allowed(self, write: bool) -> bool:
+    async def has_access_control(self) -> bool:
         """
-        Check the client against the security schemes of every property the request touches.
-
-        Parameters
-        ----------
-        write: bool
-            whether the names come from the request body (write) or from the query (read)
+        Check the client against the server's security and the security of every property the request touches.
 
         Returns
         -------
         bool
-            `True` if the client satisfies the schemes of all touched properties, `False` if a
-            400/401/403 was already set on the response
+            `True` if the client may proceed, `False` if a 400/401/403 was already set on the response
         """
-        if self.server is None or self.message_id is not None:
+        if not await super().has_access_control():
+            return False
+        if self.request.method not in ("GET", "PUT", "PATCH"):
+            return True
+        if self.message_id is not None:
+            # reply of an earlier no-block request: the message id does not say which properties were requested,
+            # so this stays behind the server level authentication only for now
+            return True
+        if self.server is None:
+            # without the server there is no router to look up the security of the properties
             return True
         try:
-            names = self._requested_property_names(write)
+            names = self.requested_property_names(write=self.request.method != "GET")
         except Exception as ex:
             self.logger.error(f"error while decoding request - {ex!s}")
             self.set_status(400, f"error while decoding request - {ex!s}")
@@ -738,7 +754,7 @@ class RWMultiplePropertiesHandler(ActionHandler):
                 self.security_schemes = schemes
                 self.userinfo = None
                 self.authenticated_scheme = None
-                if not await self.has_access_control():
+                if not await super().has_access_control():
                     return False
         finally:
             self.security_schemes = server_schemes
@@ -746,7 +762,7 @@ class RWMultiplePropertiesHandler(ActionHandler):
 
     async def get(self) -> None:
         """Read multiple properties, or fetch the reply of an earlier no-block read."""
-        if await self.is_method_allowed("GET") and await self.is_property_access_allowed(write=False):
+        if await self.is_method_allowed("GET"):
             self.set_custom_default_headers()
             self.resource = self.read_properties_resource
             if self.message_id is not None:
@@ -763,7 +779,7 @@ class RWMultiplePropertiesHandler(ActionHandler):
 
     async def put(self) -> None:
         """Write multiple properties."""
-        if await self.is_method_allowed("PUT") and await self.is_property_access_allowed(write=True):
+        if await self.is_method_allowed("PUT"):
             self.set_custom_default_headers()
             self.resource = self.write_properties_resource
             await self.handle_through_thing(Operations.invokeaction)
@@ -771,7 +787,7 @@ class RWMultiplePropertiesHandler(ActionHandler):
 
     async def patch(self) -> None:  # ty: ignore[invalid-method-override]
         """Write multiple properties."""
-        if await self.is_method_allowed("PATCH") and await self.is_property_access_allowed(write=True):
+        if await self.is_method_allowed("PATCH"):
             self.set_custom_default_headers()
             self.resource = self.write_properties_resource
             await self.handle_through_thing(Operations.invokeaction)

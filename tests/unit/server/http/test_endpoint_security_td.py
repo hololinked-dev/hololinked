@@ -99,10 +99,11 @@ def test_endpoint_scheme_is_defined_when_the_server_has_no_security():
     assert all(form["security"] == ["admin-basic"] for form in td["actions"]["test_echo"]["forms"])
 
 
-def test_different_definitions_under_one_name_are_rejected():
+def test_different_schemes_under_one_name_are_rejected_at_registration():
     server, thing = make_server(basic("shared", "first"))
     path = f"/{thing.id}/test-echo"
-    with pytest.warns(UserWarning):
+
+    with pytest.raises(ValueError):
         server.add_action(
             URL_path=path,
             action=resource_at(server, path),
@@ -111,8 +112,28 @@ def test_different_definitions_under_one_name_are_rejected():
             thing=thing,
         )
 
+
+def test_endpoint_schemes_sharing_a_name_are_rejected_across_endpoints():
+    server, thing = make_server()
+    action_path = f"/{thing.id}/test-echo"
+    property_path = f"/{thing.id}/max-intensity"
+    with pytest.warns(UserWarning):
+        server.add_action(
+            URL_path=action_path,
+            action=resource_at(server, action_path),
+            security_schemes=[basic("shared", "one")],
+            override_default_security=True,
+            thing=thing,
+        )
+
     with pytest.raises(ValueError):
-        generate_td(server, thing)
+        server.add_property(
+            URL_path=property_path,
+            property=resource_at(server, property_path),
+            security_schemes=[basic("shared", "two")],
+            override_default_security=True,
+            thing=thing,
+        )
 
 
 def test_identical_definitions_under_one_name_are_accepted():

@@ -274,6 +274,7 @@ class HTTPServer(BaseProtocolServer):
         kwargs: dict[str, Any],
         security_schemes: list[Security] | None,
         override_default_security: bool,
+        thing_id: str | None,
     ) -> None:
         if override_default_security and not security_schemes:
             raise ValueError("override_default_security requires at least one security scheme")
@@ -282,6 +283,18 @@ class HTTPServer(BaseProtocolServer):
         parameters = inspect.signature(handler.initialize).parameters.values()
         if not any(p.name == "security_schemes" or p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters):
             raise TypeError(f"handler {handler.__name__} must accept security_schemes in its initialize method")
+        known = list(self.config.security_schemes or [])
+        if thing_id:
+            known += self.router.registered_security_schemes(thing_id)
+        for scheme in security_schemes:
+            name = getattr(scheme, "name", None)
+            for other in known:
+                same_name = getattr(other, "name", None) == name
+                if other is not scheme and same_name and other.model_dump() != scheme.model_dump():
+                    raise ValueError(
+                        f"security scheme name {name} is already used by a different security scheme, "
+                        + "give each security scheme its own name"
+                    )
         # injected only when an endpoint asks for it, handlers with an older initialize signature keep working
         if override_default_security:
             kwargs["security_schemes"] = list(security_schemes)
@@ -329,7 +342,8 @@ class HTTPServer(BaseProtocolServer):
             if `property` is not a `Property`/`PropertyAffordance`, or `handler` is not a `BaseHandler` subclass
         ValueError
             if the read, write or delete HTTP method is not one the operation allows,
-            or if `override_default_security` is `True` without any `security_schemes`
+            or if `override_default_security` is `True` without any `security_schemes`,
+            or if a security scheme name is already used by a different security scheme
         """
         if not isinstance(property, (Property, PropertyAffordance)):
             raise TypeError(f"property should be of type Property, given type {type(property)}")
@@ -353,14 +367,16 @@ class HTTPServer(BaseProtocolServer):
             raise ValueError("write method should be POST or PUT")
         if delete_http_method and delete_http_method != "DELETE":
             raise ValueError("delete method should be DELETE")
-        self._inject_security_schemes(handler, kwargs, security_schemes, override_default_security)
+        self._inject_security_schemes(
+            handler, kwargs, security_schemes, override_default_security, getattr(affordance, "thing_id", None)
+        )
         kwargs["resource"] = affordance
         kwargs["logger"] = self.logger
         kwargs["config"] = self.config
         kwargs["metadata"] = HandlerMetadata(http_methods=http_methods)
         URL_path = self.router.add_rule(affordance=affordance, URL_path=URL_path, handler=handler, kwargs=kwargs)
         if affordance.observable and "security_schemes" in kwargs:
-            self.router.apply_security_to_change_event(
+            self.router.apply_security_to_observable_property(
                 affordance, f"{URL_path}/change-event", kwargs["security_schemes"]
             )
 
@@ -399,7 +415,8 @@ class HTTPServer(BaseProtocolServer):
         TypeError
             if `action` is not an `Action`/`ActionAffordance`, or `handler` is not a `BaseHandler` subclass
         ValueError
-            if `override_default_security` is `True` without any `security_schemes`
+            if `override_default_security` is `True` without any `security_schemes`,
+            or if a security scheme name is already used by a different security scheme
         """
         if not isinstance(action, (Action, ActionAffordance)):
             raise TypeError(f"Given action should be of type Action or ActionAffordance, given type {type(action)}")
@@ -410,7 +427,9 @@ class HTTPServer(BaseProtocolServer):
             affordance = cast(ActionAffordance, action.to_metadata())
         else:
             affordance = action
-        self._inject_security_schemes(handler, kwargs, security_schemes, override_default_security)
+        self._inject_security_schemes(
+            handler, kwargs, security_schemes, override_default_security, getattr(affordance, "thing_id", None)
+        )
         kwargs["resource"] = affordance
         kwargs["config"] = self.config
         kwargs["logger"] = self.logger
@@ -449,7 +468,8 @@ class HTTPServer(BaseProtocolServer):
         TypeError
             if `event` is not an `Event`/`EventAffordance`, or `handler` is not a `BaseHandler` subclass
         ValueError
-            if `override_default_security` is `True` without any `security_schemes`
+            if `override_default_security` is `True` without any `security_schemes`,
+            or if a security scheme name is already used by a different security scheme
         """
         if not isinstance(event, (Event, EventAffordance)) and (
             not isinstance(event, PropertyAffordance) or not event.observable
@@ -461,7 +481,9 @@ class HTTPServer(BaseProtocolServer):
             affordance = cast(EventAffordance, event.to_metadata())
         else:
             affordance = event
-        self._inject_security_schemes(handler, kwargs, security_schemes, override_default_security)
+        self._inject_security_schemes(
+            handler, kwargs, security_schemes, override_default_security, getattr(affordance, "thing_id", None)
+        )
         kwargs["resource"] = affordance
         kwargs["config"] = self.config
         kwargs["logger"] = self.logger
@@ -547,7 +569,7 @@ class ApplicationRouter:
         elif affordance.thing_cls is None:
             raise RuntimeError("object has no thing id or thing class associated with it, cannot add rule")
 
-        replaced, replaced_pending = self._remove_existing_rules(affordance, URL_path)
+        replaced, replaced_pending = self.remove_rules(affordance, URL_path)
 
         if thing_id:
             self.logger.info(
@@ -593,11 +615,27 @@ class ApplicationRouter:
         """
         return URL_path
 
-    def _remove_existing_rules(
+    def remove_rules(
         self,
         affordance: PropertyAffordance | ActionAffordance | EventAffordance,
         URL_path: str,
     ) -> tuple[int | None, int | None]:
+        """
+        Remove the registered and pending rules of a URL path, before another rule takes their place.
+
+        Parameters
+        ----------
+        affordance: PropertyAffordance | ActionAffordance | EventAffordance
+            the interaction affordance the new rule is added for, named in the warning
+        URL_path: str
+            URL path, including the thing id prefix, whose rules are removed
+
+        Returns
+        -------
+        tuple[int | None, int | None]
+            position of the first rule removed from the registered rules and from the pending rules,
+            `None` where nothing was removed
+        """
         path = URL_path.rstrip("$")
         rules = self.app.wildcard_router.rules
         stale = [
@@ -624,7 +662,7 @@ class ApplicationRouter:
             del self._pending_rules[index]
         return position, pending_position
 
-    def endpoint_security_schemes(self, thing_id: str) -> list[Security]:
+    def registered_security_schemes(self, thing_id: str) -> list[Security]:
         """
         Get every security scheme injected into a handler of a `Thing`, without duplicates.
 
@@ -662,7 +700,7 @@ class ApplicationRouter:
                 return rule.target_kwargs.get("security_schemes")
         return None
 
-    def apply_security_to_change_event(
+    def apply_security_to_observable_property(
         self,
         affordance: PropertyAffordance,
         URL_path: str,

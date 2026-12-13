@@ -18,6 +18,7 @@ Release date format is YYYY-MM-DD.
 - param is no longer packaged with a repository, its a dependency named `descriptorkit`. `hololinked.param` discontinued.
 - HTTP security schemes per property, action and event: `HTTPServer.add_property`, `add_action` and `add_event` accept `security_schemes` and `override_default_security`. The endpoint's schemes are accepted in addition to the server's, or instead of them with `override_default_security=True`. Endpoint security also covers the change-event route of an observable property and reading or writing multiple properties, and shows up in the forms of the Thing Description.
 - Adding a route on a path that already exists replaces the earlier route, previously the first route stayed active and the later handler never ran.
+- `OIDCSecurity` and `KeycloakOIDCSecurity` no longer default to the name `oidc-security`, a unique name is generated like for the other security schemes. Pass `name` to keep a stable name in the Thing Description. A security scheme name already used by a different security scheme is rejected when a route with endpoint level security is added.
 
 # [v0.6.0] - 2026-11-23
 
