@@ -52,7 +52,7 @@ class Form(WoTSchema):
     contentType: Optional[str] = "application/json"
     additionalResponses: Optional[list[AdditionalExpectedResponse]] = None
     contentEncoding: Optional[str] = None
-    security: Optional[str] = None
+    security: Optional[str | list[str]] = None
     scopes: Optional[str] = None
     response: Optional[ExpectedResponse] = None
     subprotocol: Optional[str] = None

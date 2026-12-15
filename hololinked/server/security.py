@@ -564,7 +564,7 @@ try:
         - `jwks_url`: The JWKS URL. If omitted, it is discovered via: `{issuer}/.well-known/openid-configuration`.
         """
 
-        name: str = "oidc-security"
+        name: str
         description: str = "OpenID Connect Authentication"
 
         issuer: str
@@ -594,7 +594,7 @@ try:
                 "scp",
                 "scope",
             ],
-            name: str = "oidc-security",
+            name: str = "",
             description: str = "OpenID Connect Authentication",
         ) -> None:
             """
@@ -622,7 +622,8 @@ try:
                 claim paths will be used, which are `roles`, `role`, `realm_access.roles`, `scp`, `scope`,
                 and `resource_access.{aud}.roles`.
             name: str
-                A unique name for the security scheme that will be used in metadata definitions.
+                An optional unique name for the security scheme that will be used in metadata definitions,
+                generated when not given.
             description: str
                 A human readable description of the security scheme used in metadata definitions.
             """
@@ -633,7 +634,7 @@ try:
                 verify_ssl=verify_ssl,
                 allowed_roles=allowed_roles,
                 role_claim_paths=role_claim_paths,
-                name=name,
+                name=name or f"oidc-{uuid_hex()}",
                 description=description,
             )
             # Common role claim locations across providers (Keycloak included).
@@ -797,7 +798,7 @@ try:
             oidc_realm: str,
             allowed_roles: list[str] | None = None,
             verify_ssl: bool = True,
-            name: str = "oidc-security",
+            name: str = "",
             description: str = "OpenID Connect Authentication",
         ) -> None:
             issuer = f"{oidc_server_url.rstrip('/')}/realms/{oidc_realm}"
@@ -828,7 +829,7 @@ except ImportError:
             verify_ssl: bool = True,
             allowed_roles: list[str] | None = None,
             role_claim_paths: list[str] | None = None,
-            name: str = "oidc-security",
+            name: str = "",
             description: str = "OpenID Connect Authentication",
         ) -> None:
             raise ImportError("PyJWT library is required for OIDCSecurity")
@@ -848,7 +849,7 @@ except ImportError:
             oidc_client_secret: str | None = None,
             allowed_roles: list[str] | None = None,
             verify_ssl: bool = True,
-            name: str = "oidc-security",
+            name: str = "",
             description: str = "OpenID Connect Authentication",
         ) -> None:
             raise ImportError("PyJWT library is required for KeycloakOIDCSecurity")

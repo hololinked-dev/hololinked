@@ -128,11 +128,9 @@ class ThingDescriptionService:
                     authority=authority,
                     use_localhost=use_localhost,
                 )
-                http_methods = (
-                    self.server.router.get_injected_dependencies(affordance)
-                    .get("metadata", HandlerMetadata())
-                    .http_methods
-                )  # type: tuple[str]
+                dependencies = self.server.router.get_injected_dependencies(affordance)
+                http_methods = dependencies.get("metadata", HandlerMetadata()).http_methods  # type: tuple[str]
+                security = [scheme.name for scheme in dependencies.get("security_schemes") or []] or None
             except ValueError as ex:
                 if ignore_errors:
                     self.logger.warning(f"could not get HTTP methods for property {name}, skipping...")
@@ -150,6 +148,8 @@ class ThingDescriptionService:
                 form.contentType = Serializers.for_object(thing_id, title, affordance.name).content_type
                 form.href = href
                 form.htv_methodName = http_method
+                if security:
+                    form.security = security
                 forms.append(form.json())
             if affordance.observable:
                 form = Form()
@@ -158,6 +158,8 @@ class ThingDescriptionService:
                 form.href = f"{href}/change-event"
                 form.htv_methodName = "GET"
                 form.subprotocol = "sse"
+                if security:
+                    form.security = security
                 forms.append(form.json())
 
     def add_actions(
@@ -200,11 +202,9 @@ class ThingDescriptionService:
                     authority=authority,
                     use_localhost=use_localhost,
                 )
-                http_methods = (
-                    self.server.router.get_injected_dependencies(affordance)
-                    .get("metadata", HandlerMetadata())
-                    .http_methods
-                )  # type: tuple[str]
+                dependencies = self.server.router.get_injected_dependencies(affordance)
+                http_methods = dependencies.get("metadata", HandlerMetadata()).http_methods  # type: tuple[str]
+                security = [scheme.name for scheme in dependencies.get("security_schemes") or []] or None
             except ValueError as ex:
                 if ignore_errors:
                     self.logger.warning(f"could not get HTTP methods for action {name}, skipping...")
@@ -216,6 +216,8 @@ class ThingDescriptionService:
                 form.contentType = Serializers.for_object(thing_id, title, affordance.name).content_type
                 form.href = href
                 form.htv_methodName = http_method
+                if security:
+                    form.security = security
                 forms.append(form.json())
 
     def add_events(
@@ -258,11 +260,11 @@ class ThingDescriptionService:
                     authority=authority,
                     use_localhost=use_localhost,
                 )
-                http_methods = (
-                    self.server.router.get_injected_dependencies(affordance)
-                    .get("metadata", HandlerMetadata(http_methods=("GET",)))
-                    .http_methods
-                )  # type: tuple[str]
+                dependencies = self.server.router.get_injected_dependencies(affordance)
+                http_methods = dependencies.get(
+                    "metadata", HandlerMetadata(http_methods=("GET",))
+                ).http_methods  # type: tuple[str]
+                security = [scheme.name for scheme in dependencies.get("security_schemes") or []] or None
             except ValueError as ex:
                 if ignore_errors:
                     self.logger.warning(f"could not get HTTP methods for event {name}, skipping...")
@@ -275,6 +277,8 @@ class ThingDescriptionService:
                 form.href = href
                 form.htv_methodName = http_method
                 form.subprotocol = "sse"
+                if security:
+                    form.security = security
                 forms.append(form.json())
 
     def add_top_level_forms(
@@ -319,7 +323,7 @@ class ThingDescriptionService:
         forms.append(writemultipleproperties.json())
 
     def add_security_definitions(self, TD: dict[str, JSONSerializable]) -> None:
-        """Adds security definitions to the TD."""
+        """Adds security definitions to the TD, including the ones of endpoint level security schemes."""
         from hololinked.metadata.wot.security_definitions import (
             APIKeySecurityScheme,
             BasicSecurityScheme,
@@ -332,33 +336,33 @@ class ThingDescriptionService:
         TD["securityDefinitions"] = security_definitions
         TD["security"] = security
 
-        if not self.server.config.security_schemes:
+        server_schemes = self.server.config.security_schemes or []
+        if not server_schemes:
             nosec = NoSecurityScheme()
             nosec.build()
             security.append(nosec.name)
             security_definitions[nosec.name] = nosec.json()
-            return
 
-        for scheme in self.server.config.security_schemes:
+        for index, scheme in enumerate([*server_schemes, *self.server.router.registered_security_schemes(self.thing.id)]):
+            attrs = cast(Any, scheme)
             if isinstance(scheme, (BcryptBasicSecurity, Argon2BasicSecurity)):
-                sec = BasicSecurityScheme()
-                sec.build(name=scheme.name, description=scheme.description)
-                security_definitions[scheme.name] = sec.json()
-                security.append(scheme.name)
-            if isinstance(scheme, APIKeySecurity):
-                sec = APIKeySecurityScheme()
-                sec.build(name=scheme.name, description=scheme.description)
-                security_definitions[scheme.name] = sec.json()
-                security.append(scheme.name)
-            if isinstance(scheme, OIDCSecurity):
-                sec = OIDCSecurityScheme()
-                sec.build(
-                    token_url=f"{scheme.issuer}/protocol/openid-connect/token",
-                    name=scheme.name,
-                    description=scheme.description,
+                definition = BasicSecurityScheme()
+                definition.build(name=attrs.name, description=attrs.description)
+            elif isinstance(scheme, APIKeySecurity):
+                definition = APIKeySecurityScheme()
+                definition.build(name=attrs.name, description=attrs.description)
+            elif isinstance(scheme, OIDCSecurity):
+                definition = OIDCSecurityScheme()
+                definition.build(
+                    token_url=f"{attrs.issuer}/protocol/openid-connect/token",
+                    name=attrs.name,
+                    description=attrs.description,
                 )
-                security_definitions[scheme.name] = sec.json()
-                security.append(scheme.name)
+            else:
+                continue
+            security_definitions[definition.name] = definition.json()
+            if index < len(server_schemes):
+                security.append(definition.name)
 
     def add_links(self, TD: dict[str, JSONSerializable]) -> None:
         """Adds custom links to the TD, override this in subclass."""
