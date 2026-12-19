@@ -76,7 +76,7 @@ class Operations(StrEnum):
 
     invokeaction = "invokeaction"
     subscribeevent = "subscribeevent"
-    unsubscribevent = "unsubscribevent"
+    unsubscribeevent = "unsubscribeevent"
 
 
 __all__ = [HTTP_METHODS.__name__, ZMQ_TRANSPORTS.__name__, Operations.__name__]
