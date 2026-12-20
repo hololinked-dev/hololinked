@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from hololinked.client.abstractions import SSE
-from hololinked.client.proxy import ConsumedThing
+from hololinked.client.thing import ConsumedThing
 from testkit.helpers import fake
 from testkit.things import TestThing
 

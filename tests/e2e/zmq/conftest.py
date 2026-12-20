@@ -7,7 +7,7 @@ from testkit.helpers import stop_all_runs
 from testkit.things import TestThing
 
 from hololinked.client.factory import ClientFactory
-from hololinked.client.proxy import ConsumedThing
+from hololinked.client.thing import ConsumedThing
 from hololinked.utils import uuid_hex
 
 

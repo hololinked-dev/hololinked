@@ -16,13 +16,13 @@ from hololinked.client.abstractions import (
     ConsumedThingEvent,
     ConsumedThingProperty,
 )
-from hololinked.client.proxy import ConsumedThing
 from hololinked.client.security import (
     APIKeySecurity,
     BasicSecurity,
     OAuth2Security,
     OAuthDirectAccessGrant,
 )
+from hololinked.client.thing import ConsumedThing
 from hololinked.constants import ZMQ_TRANSPORTS
 from hololinked.core import Thing
 from hololinked.metadata.wot.forms import Form
