@@ -137,11 +137,8 @@ class ConsumedThing:
     def __hash__(self) -> int:
         return hash(self.id)
 
-    # @abstractmethod
-    # def is_supported_interaction(self, td, name):
-    #     """Returns True if the any of the Forms for the Interaction
-    #     with the given name is supported in this Protocol Binding client."""
-    #     raise NotImplementedError()
+    def __contains__(self, name: str) -> bool:
+        return any(name in self.td.get(kind, {}) for kind in ("properties", "actions", "events"))
 
     def invoke_action(self, name: str, *args, **kwargs) -> Any:
         """
