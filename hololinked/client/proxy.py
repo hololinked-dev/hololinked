@@ -10,10 +10,10 @@ from hololinked.client.abstractions import (
     ConsumedThingEvent,
     ConsumedThingProperty,
 )
-from hololinked.client.security import APIKeySecurity, BasicSecurity  # noqa: F401
+from hololinked.client.security import APIKeySecurity, BasicSecurity  # ruff: ignore[unused-import]
 
 
-class ObjectProxy:
+class ConsumedThing:
     """
     Procedural/scripting client for `Thing`.
 
@@ -51,7 +51,7 @@ class ObjectProxy:
         ]
     )
     """
-    Attributes of ObjectProxy that are not dynamically populated from the server and are used for internal logic 
+    Attributes of ConsumedThing that are not dynamically populated from the server and are used for internal logic 
     of the client. Dynamic properties are not supported unless `allow_foreign_attributes` is set to `True`.
     """
 
@@ -85,21 +85,21 @@ class ObjectProxy:
         self.id = id
         self._allow_foreign_attributes = kwargs.get("allow_foreign_attributes", False)
         self._noblock_messages = {}  # type: dict[str, ConsumedThingAction | ConsumedThingProperty]
-        self._schema_validator = kwargs.get("schema_validator", None)
-        self._security = kwargs.get("security", None)  # type: BasicSecurity | APIKeySecurity | None
+        self._schema_validator = kwargs.get("schema_validator")
+        self._security = kwargs.get("security")  # type: BasicSecurity | APIKeySecurity | None
         self.logger = kwargs.pop("logger", structlog.get_logger())
         self.td = kwargs.get("td", {})  # type: dict[str, Any]
 
-    def __getattribute__(self, name: str) -> Any:  # noqa: D105
+    def __getattribute__(self, name: str) -> Any:
         obj = super().__getattribute__(name)
         if isinstance(obj, ConsumedThingProperty):
             return obj.get()
         return obj
 
-    def __setattr__(self, name: str, value: Any) -> None:  # noqa: D105
+    def __setattr__(self, name: str, value: Any) -> None:
         if (
-            name in ObjectProxy._own_attrs
-            or (name not in self.__dict__ and isinstance(value, ObjectProxy.__allowed_attribute_types__))
+            name in ConsumedThing._own_attrs
+            or (name not in self.__dict__ and isinstance(value, ConsumedThing.__allowed_attribute_types__))
             or self._allow_foreign_attributes
         ):
             # allowed attribute types are ConsumedThingProperty and ConsumedThingAction defined after this class
@@ -109,32 +109,32 @@ class ObjectProxy:
             if isinstance(obj, ConsumedThingProperty):
                 obj.set(value=value)
                 return
-            raise AttributeError(f"Cannot set attribute {name} again to ObjectProxy for {self.id}.")
+            raise AttributeError(f"Cannot set attribute {name} again to ConsumedThing for {self.id}.")
         raise AttributeError(
-            f"Cannot set foreign attribute {name} to ObjectProxy for {self.id}."
+            f"Cannot set foreign attribute {name} to ConsumedThing for {self.id}."
             + "Given attribute not found in server object."
         )
 
-    def __repr__(self) -> str:  # noqa: D105
-        return f"ObjectProxy {self.id}"
+    def __repr__(self) -> str:
+        return f"ConsumedThing {self.id}"
 
-    def __enter__(self):  # noqa: D105
+    def __enter__(self):
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback):  # noqa: D105
+    def __exit__(self, exc_type, exc_value, traceback):
         pass
 
-    def __eq__(self, other) -> bool:  # noqa: D105
+    def __eq__(self, other) -> bool:
         if other is self:
             return True
-        return isinstance(other, ObjectProxy) and other.id == self.id and other.TD == self.TD
+        return isinstance(other, ConsumedThing) and other.id == self.id and other.TD == self.TD
 
-    def __ne__(self, other) -> bool:  # noqa: D105
-        if other and isinstance(other, ObjectProxy):
+    def __ne__(self, other) -> bool:
+        if other and isinstance(other, ConsumedThing):
             return other.id != self.id or other.TD != self.TD
         return True
 
-    def __hash__(self) -> int:  # noqa: D105
+    def __hash__(self) -> int:
         return hash(self.id)
 
     # @abstractmethod
@@ -645,4 +645,4 @@ class ObjectProxy:
         return self.td
 
 
-__all__ = ["ObjectProxy"]
+__all__ = ["ConsumedThing"]
