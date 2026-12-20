@@ -76,9 +76,9 @@ class HTTPConsumedAffordanceMixin:
         self._invokation_timeout = invokation_timeout
         self._execution_timeout = execution_timeout
 
-        from hololinked.client import ObjectProxy
+        from hololinked.client import ConsumedThing
 
-        self.owner_inst: ObjectProxy
+        self.owner_inst: ConsumedThing
 
     def get_body_from_response(
         self,
@@ -111,10 +111,7 @@ class HTTPConsumedAffordanceMixin:
         ValueError
             If the content type of the response is not supported
         """
-        is_success = (
-            response.status_code >= 200 and response.status_code < 300
-            or response.status_code == 304
-        )
+        is_success = (response.status_code >= 200 and response.status_code < 300) or response.status_code == 304
 
         if not is_success and not raise_exception:
             response.raise_for_status()
@@ -126,9 +123,7 @@ class HTTPConsumedAffordanceMixin:
             return
 
         givenContentType = response.headers.get("Content-Type", None)
-        serializer = Serializers.content_types.get(
-            givenContentType or form.contentType or "application/json"
-        )
+        serializer = Serializers.content_types.get(givenContentType or form.contentType or "application/json")
 
         if serializer is None:
             if not is_success:
@@ -222,7 +217,7 @@ class HTTPConsumedAffordanceMixin:
         return self.get_body_from_response(response, form)
 
 
-class HTTPAction(ConsumedThingAction, HTTPConsumedAffordanceMixin):  # noqa: D101
+class HTTPAction(ConsumedThingAction, HTTPConsumedAffordanceMixin):  # ruff: ignore[undocumented-public-class]
     # An HTTP action, both sync and async
     # please dont add classdoc
 
@@ -267,7 +262,7 @@ class HTTPAction(ConsumedThingAction, HTTPConsumedAffordanceMixin):  # noqa: D10
             execution_timeout=execution_timeout,
         )
 
-    async def async_call(self, *args, **kwargs):  # noqa: D102
+    async def async_call(self, *args, **kwargs):  # ruff: ignore[undocumented-public-method]
         form = self.resource.retrieve_form(Operations.invokeaction, None)
         if form is None:
             raise ValueError(f"No form found for invokeAction operation for {self.resource.name}")
@@ -279,7 +274,7 @@ class HTTPAction(ConsumedThingAction, HTTPConsumedAffordanceMixin):  # noqa: D10
         response = await self._async_http_client.send(http_request)
         return self.get_body_from_response(response, form)
 
-    def __call__(self, *args, **kwargs):  # noqa: D102
+    def __call__(self, *args, **kwargs):  # ruff: ignore[undocumented-public-method]
         form = self.resource.retrieve_form(Operations.invokeaction, None)
         if form is None:
             raise ValueError(f"No form found for invokeAction operation for {self.resource.name}")
@@ -291,7 +286,7 @@ class HTTPAction(ConsumedThingAction, HTTPConsumedAffordanceMixin):  # noqa: D10
         response = self._sync_http_client.send(http_request)
         return self.get_body_from_response(response, form)
 
-    def oneway(self, *args, **kwargs):  # noqa: D102
+    def oneway(self, *args, **kwargs):  # ruff: ignore[undocumented-public-method]
         form = deepcopy(self.resource.retrieve_form(Operations.invokeaction, None))
         if form is None:
             raise ValueError(f"No form found for invokeAction operation for {self.resource.name}")
@@ -305,7 +300,7 @@ class HTTPAction(ConsumedThingAction, HTTPConsumedAffordanceMixin):  # noqa: D10
         # just to ensure the request was successful, no body expected.
         self.get_body_from_response(response, form)
 
-    def noblock(self, *args, **kwargs) -> str:  # noqa: D102
+    def noblock(self, *args, **kwargs) -> str:  # ruff: ignore[undocumented-public-method]
         form = deepcopy(self.resource.retrieve_form(Operations.invokeaction, None))
         if form is None:
             raise ValueError(f"No form found for invokeAction operation for {self.resource.name}")
@@ -322,14 +317,14 @@ class HTTPAction(ConsumedThingAction, HTTPConsumedAffordanceMixin):  # noqa: D10
         self.owner_inst._noblock_messages[message_id] = self
         return message_id
 
-    def read_reply(self, message_id, timeout=None):  # noqa: D102
+    def read_reply(self, message_id, timeout=None):  # ruff: ignore[undocumented-public-method]
         form = deepcopy(self.resource.retrieve_form(Operations.invokeaction, None))
         if form is None:
             raise ValueError(f"No form found for invokeAction operation for {self.resource.name}")
         return HTTPConsumedAffordanceMixin.read_reply(self, form, message_id, timeout)
 
 
-class HTTPMultiplePropertiesAction(HTTPAction):  # noqa: D101
+class HTTPMultiplePropertiesAction(HTTPAction):  # ruff: ignore[undocumented-public-class]
     # Read or write multiple properties, invoked as an action since the handler lives inside a sub object.
     # please dont add classdoc
 
@@ -360,7 +355,7 @@ class HTTPMultiplePropertiesAction(HTTPAction):  # noqa: D101
         )
 
 
-class HTTPProperty(ConsumedThingProperty, HTTPConsumedAffordanceMixin):  # noqa: D101
+class HTTPProperty(ConsumedThingProperty, HTTPConsumedAffordanceMixin):  # ruff: ignore[undocumented-public-class]
     # An HTTP property, both sync and async
     # please dont add classdoc
 
@@ -406,7 +401,7 @@ class HTTPProperty(ConsumedThingProperty, HTTPConsumedAffordanceMixin):  # noqa:
         )
         self._read_reply_op_map = {}  # when a single property has multiple forms which can be invoked noblock
 
-    def get(self) -> Any:  # noqa: D102
+    def get(self) -> Any:  # ruff: ignore[undocumented-public-method]
         form = self.resource.retrieve_form(Operations.readproperty, None)
         if form is None:
             raise ValueError(f"No form found for readproperty operation for {self.resource.name}")
@@ -414,7 +409,7 @@ class HTTPProperty(ConsumedThingProperty, HTTPConsumedAffordanceMixin):  # noqa:
         response = self._sync_http_client.send(http_request)
         return self.get_body_from_response(response, form)
 
-    def set(self, value: Any) -> None:  # noqa: D102
+    def set(self, value: Any) -> None:  # ruff: ignore[undocumented-public-method]
         if self.resource.readOnly:
             raise NotImplementedError("This property is not writable")
         form = self.resource.retrieve_form(Operations.writeproperty, None)
@@ -427,7 +422,7 @@ class HTTPProperty(ConsumedThingProperty, HTTPConsumedAffordanceMixin):  # noqa:
         self.get_body_from_response(response, form)
         # Just to ensure the request was successful, no body expected.
 
-    async def async_get(self) -> Any:  # noqa: D102
+    async def async_get(self) -> Any:  # ruff: ignore[undocumented-public-method]
         form = self.resource.retrieve_form(Operations.readproperty, None)
         if form is None:
             raise ValueError(f"No form found for readproperty operation for {self.resource.name}")
@@ -435,7 +430,7 @@ class HTTPProperty(ConsumedThingProperty, HTTPConsumedAffordanceMixin):  # noqa:
         response = await self._async_http_client.send(http_request)
         return self.get_body_from_response(response, form)
 
-    async def async_set(self, value: Any) -> None:  # noqa: D102
+    async def async_set(self, value: Any) -> None:  # ruff: ignore[undocumented-public-method]
         if self.resource.readOnly:
             raise NotImplementedError("This property is not writable")
         form = self.resource.retrieve_form(Operations.writeproperty, None)
@@ -448,7 +443,7 @@ class HTTPProperty(ConsumedThingProperty, HTTPConsumedAffordanceMixin):  # noqa:
         # Just to ensure the request was successful, no body expected.
         self.get_body_from_response(response, form)
 
-    def oneway_set(self, value: Any) -> None:  # noqa: D102
+    def oneway_set(self, value: Any) -> None:  # ruff: ignore[undocumented-public-method]
         if self.resource.readOnly:
             raise NotImplementedError("This property is not writable")
         form = deepcopy(self.resource.retrieve_form(Operations.writeproperty, None))
@@ -462,7 +457,7 @@ class HTTPProperty(ConsumedThingProperty, HTTPConsumedAffordanceMixin):  # noqa:
         # Just to ensure the request was successful, no body expected.
         self.get_body_from_response(response, form, raise_exception=False)
 
-    def noblock_get(self) -> str:  # noqa: D102
+    def noblock_get(self) -> str:  # ruff: ignore[undocumented-public-method]
         form = deepcopy(self.resource.retrieve_form(Operations.readproperty, None))
         if form is None:
             raise ValueError(f"No form found for readproperty operation for {self.resource.name}")
@@ -476,7 +471,7 @@ class HTTPProperty(ConsumedThingProperty, HTTPConsumedAffordanceMixin):  # noqa:
         self.owner_inst._noblock_messages[message_id] = self
         return message_id
 
-    def noblock_set(self, value) -> str:  # noqa: D102
+    def noblock_set(self, value) -> str:  # ruff: ignore[undocumented-public-method]
         form = deepcopy(self.resource.retrieve_form(Operations.writeproperty, None))
         if form is None:
             raise ValueError(f"No form found for writeproperty operation for {self.resource.name}")
@@ -497,14 +492,14 @@ class HTTPProperty(ConsumedThingProperty, HTTPConsumedAffordanceMixin):  # noqa:
         self._read_reply_op_map[message_id] = "writeproperty"
         return message_id
 
-    def read_reply(self, message_id, timeout=None) -> Any:  # noqa: D102
+    def read_reply(self, message_id, timeout=None) -> Any:  # ruff: ignore[undocumented-public-method]
         form = deepcopy(self.resource.retrieve_form(op=self._read_reply_op_map.get(message_id, "readproperty")))
         if form is None:
             raise ValueError(f"No form found for readproperty operation for {self.resource.name}")
         return HTTPConsumedAffordanceMixin.read_reply(self, form, message_id, timeout)
 
 
-class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):  # noqa: D101
+class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):  # ruff: ignore[undocumented-public-class]
     # An HTTP event, both sync and async,
     # please dont add classdoc
 
@@ -549,7 +544,7 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):  # noqa: D101
             execution_timeout=execution_timeout,
         )
 
-    def listen(  # noqa: D102
+    def listen(  # ruff: ignore[undocumented-public-method]
         self,
         form: Form,
         callbacks: list[Callable],
@@ -586,7 +581,7 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):  # noqa: D101
                             continue
 
                         self.decode_chunk(line, event_data)
-                    except Exception as ex:  # noqa: BLE001
+                    except Exception as ex:  # ruff: ignore[catch-exception-or-base-exception]
                         self.logger.error(f"Error processing SSE event: {ex}")
         except (httpx.ReadError, httpcore.ReadError):
             pass
@@ -594,7 +589,7 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):  # noqa: D101
             # the subscription never came up
             self.logger.warning(f"event stream did not open before the read timeout elapsed - {self.resource.name}")
 
-    async def async_listen(  # noqa: D102
+    async def async_listen(  # ruff: ignore[undocumented-public-method]
         self,
         form: Form,
         callbacks: list[Callable],
@@ -631,7 +626,7 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):  # noqa: D101
                             continue
 
                         self.decode_chunk(line, event_data)
-                    except Exception as ex:  # noqa: BLE001
+                    except Exception as ex:  # ruff: ignore[catch-exception-or-base-exception]
                         self.logger.error(f"Error processing SSE event: {ex}")
         except (httpx.ReadError, httpcore.ReadError):
             pass

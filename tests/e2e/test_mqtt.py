@@ -17,7 +17,7 @@ from testkit.helpers import (
 )
 from testkit.things import TestThing
 
-from hololinked.client import ClientFactory, ObjectProxy
+from hololinked.client import ClientFactory, ConsumedThing
 from hololinked.client.abstractions import SSE
 from hololinked.server import run
 from hololinked.server.http.server import HTTPServer
@@ -102,12 +102,12 @@ def td_endpoint_ws(thing_ws: TestThing, http_port: int) -> str:
 
 
 @pytest.fixture(scope="function")
-def object_proxy_http(td_endpoint: str) -> "ObjectProxy":
+def object_proxy_http(td_endpoint: str) -> "ConsumedThing":
     return ClientFactory.http(url=td_endpoint, ignore_TD_errors=True)
 
 
 @pytest.fixture(scope="function")
-def object_proxy_http_ws(td_endpoint_ws: str) -> "ObjectProxy":
+def object_proxy_http_ws(td_endpoint_ws: str) -> "ConsumedThing":
     return ClientFactory.http(url=td_endpoint_ws, ignore_TD_errors=True)
 
 
@@ -117,7 +117,7 @@ async def object_proxy_mqtt(
     mqtt_port: int,
     mqtt_ssl: ssl.SSLContext,
     thing: TestThing,
-) -> "ObjectProxy":
+) -> "ConsumedThing":
     return ClientFactory.mqtt(
         hostname=mqtt_host,
         port=mqtt_port,
@@ -134,7 +134,7 @@ async def object_proxy_mqtt_ws(
     mqtt_ws_port: int,
     mqtt_ssl: ssl.SSLContext,
     thing_ws: TestThing,
-) -> "ObjectProxy":
+) -> "ConsumedThing":
     return ClientFactory.mqtt(
         hostname=mqtt_ws_host,
         port=mqtt_ws_port,
@@ -146,7 +146,7 @@ async def object_proxy_mqtt_ws(
     )
 
 
-async def test_01_subscribe_event(object_proxy_http: "ObjectProxy", object_proxy_mqtt: "ObjectProxy"):
+async def test_01_subscribe_event(object_proxy_http: "ConsumedThing", object_proxy_mqtt: "ConsumedThing"):
     results = []
 
     def cb(value: SSE):
@@ -193,8 +193,8 @@ async def test_01_subscribe_event(object_proxy_http: "ObjectProxy", object_proxy
     ],
 )
 async def test_02_observe_properties(
-    object_proxy_http: "ObjectProxy",
-    object_proxy_mqtt: "ObjectProxy",
+    object_proxy_http: "ConsumedThing",
+    object_proxy_mqtt: "ConsumedThing",
     prop: str,
     prospective_values: Any,
     op: str,
@@ -227,8 +227,8 @@ async def test_02_observe_properties(
 
 
 async def test_03_subscribe_event_websocket(
-    object_proxy_http_ws: "ObjectProxy",
-    object_proxy_mqtt_ws: "ObjectProxy",
+    object_proxy_http_ws: "ConsumedThing",
+    object_proxy_mqtt_ws: "ConsumedThing",
 ):
     results = []
 
@@ -272,8 +272,8 @@ async def test_03_subscribe_event_websocket(
     ],
 )
 async def test_04_observe_properties_websocket(
-    object_proxy_http_ws: "ObjectProxy",
-    object_proxy_mqtt_ws: "ObjectProxy",
+    object_proxy_http_ws: "ConsumedThing",
+    object_proxy_mqtt_ws: "ConsumedThing",
     prop: str,
     prospective_values: Any,
     op: str,

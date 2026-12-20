@@ -6,7 +6,7 @@ import unittest
 
 import requests
 
-from hololinked.client import ObjectProxy
+from hololinked.client import ConsumedThing
 
 
 try:
@@ -30,7 +30,7 @@ class TestRPC(TestCase):
         #     tcp_socket_address="tcp://*:58000",
         #     http_server=True,
         # )
-        self.thing_client = ObjectProxy("test-rpc")  # type: TestThing
+        self.thing_client = ConsumedThing("test-rpc")  # type: TestThing
 
     @classmethod
     def tearDownClass(self):
@@ -136,9 +136,9 @@ def gen_random_data():
 def normal_client(done_queue: multiprocessing.Queue = None, tcp_socket_address: str = None):
     success = True
     if tcp_socket_address:
-        client = ObjectProxy("test-rpc", socket_address=tcp_socket_address, protocol="TCP")  # type: TestThing
+        client = ConsumedThing("test-rpc", socket_address=tcp_socket_address, protocol="TCP")  # type: TestThing
     else:
-        client = ObjectProxy("test-rpc")  # type: TestThing
+        client = ConsumedThing("test-rpc")  # type: TestThing
     for i in range(2000):
         value = gen_random_data()
         ret = client.test_echo(value)
@@ -155,9 +155,9 @@ def normal_client(done_queue: multiprocessing.Queue = None, tcp_socket_address: 
 def threading_client(done_queue: multiprocessing.Queue = None, tcp_socket_address: str = None):
     success = True
     if tcp_socket_address:
-        client = ObjectProxy("test-rpc", socket_address=tcp_socket_address, protocol="TCP")  # type: TestThing
+        client = ConsumedThing("test-rpc", socket_address=tcp_socket_address, protocol="TCP")  # type: TestThing
     else:
-        client = ObjectProxy("test-rpc")  # type: TestThing
+        client = ConsumedThing("test-rpc")  # type: TestThing
 
     def message_thread(id: int):
         nonlocal success, client
@@ -186,7 +186,7 @@ def threading_client(done_queue: multiprocessing.Queue = None, tcp_socket_addres
 
 def async_client(done_queue: multiprocessing.Queue = None):
     success = True
-    client = ObjectProxy("test-rpc", async_mixin=True)  # type: TestThing
+    client = ConsumedThing("test-rpc", async_mixin=True)  # type: TestThing
 
     async def message_coro():
         nonlocal success, client
@@ -206,7 +206,7 @@ def async_client(done_queue: multiprocessing.Queue = None):
 
 def async_client_multiple(done_queue: multiprocessing.Queue = None):
     success = True
-    client = ObjectProxy("test-rpc", async_mixin=True)  # type: TestThing
+    client = ConsumedThing("test-rpc", async_mixin=True)  # type: TestThing
 
     async def message_coro(id):
         nonlocal success, client

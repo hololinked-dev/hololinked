@@ -41,7 +41,7 @@ from hololinked.metadata.wot.forms import Form
 from hololinked.utils import get_current_async_loop
 
 
-class ConsumedThingAction:  # noqa: D101  # Dont add class doc otherwise it will conflict with __doc__ in slots
+class ConsumedThingAction:  # ruff: ignore[undocumented-public-class]  # Dont add class doc otherwise it will conflict with __doc__ in slots
     # Client side action call abstraction. Subclasss from here to implement protocol specific action call.
 
     if TYPE_CHECKING:
@@ -64,15 +64,15 @@ class ConsumedThingAction:  # noqa: D101  # Dont add class doc otherwise it will
         ----------
         resource: ActionAffordance
             dataclass TD fragment representing the action (must have forms).
-        owner_inst: ObjectProxy
-            instance of the owning consumed Thing or `ObjectProxy`
+        owner_inst: ConsumedThing
+            instance of the owning consumed Thing or `ConsumedThing`
         logger: structlog.stdlib.BoundLogger
             logger instance
         """
-        from . import ObjectProxy  # noqa: F401
+        from . import ConsumedThing  # ruff: ignore[unused-import]
 
         self.resource = resource
-        self.owner_inst = owner_inst  # type: ObjectProxy
+        self.owner_inst = owner_inst  # type: ConsumedThing
         self.logger = logger
         self.schema_validator = None  # schema_validator
 
@@ -177,16 +177,16 @@ class ConsumedThingAction:  # noqa: D101  # Dont add class doc otherwise it will
         """
         raise NotImplementedError("implement action read_reply per protocol")
 
-    def __hash__(self):  # noqa: D105
+    def __hash__(self):
         return hash(self.resource.name)
 
-    def __eq__(self, other):  # noqa: D105
+    def __eq__(self, other):
         if not isinstance(other, ConsumedThingAction):
             return False
         return self.resource.name == other.resource.name
 
 
-class ConsumedThingProperty:  # noqa: D101 # Dont add class doc otherwise it will conflict with __doc__ in slots
+class ConsumedThingProperty:  # ruff: ignore[undocumented-public-class] # Dont add class doc otherwise it will conflict with __doc__ in slots
     # property get set abstraction
 
     if TYPE_CHECKING:
@@ -205,14 +205,14 @@ class ConsumedThingProperty:  # noqa: D101 # Dont add class doc otherwise it wil
         resource: PropertyAffordance
             dataclass object TD fragment representing the property (must have forms).
         owner_inst: Any
-            instance of the owning consumed Thing or `ObjectProxy`
+            instance of the owning consumed Thing or `ConsumedThing`
         logger: structlog.stdlib.BoundLogger
             logger instance
         """
-        from . import ObjectProxy  # noqa: F401
+        from . import ConsumedThing  # ruff: ignore[unused-import]
 
         self.resource = resource
-        self.owner_inst = owner_inst  # type: ObjectProxy
+        self.owner_inst = owner_inst  # type: ConsumedThing
         self.logger = logger
 
     @property  # i.e. cannot have setter
@@ -354,7 +354,7 @@ class ConsumedThingProperty:  # noqa: D101 # Dont add class doc otherwise it wil
         raise NotImplementedError("implement property read_reply per protocol")
 
 
-class ConsumedThingEvent:  # noqa: D101 # Dont add class doc otherwise it will conflict with __doc__ in slots
+class ConsumedThingEvent:  # ruff: ignore[undocumented-public-class] # Dont add class doc otherwise it will conflict with __doc__ in slots
     # event subscription
 
     if TYPE_CHECKING:
@@ -382,11 +382,11 @@ class ConsumedThingEvent:  # noqa: D101 # Dont add class doc otherwise it will c
         owner_inst: Any
             the parent object that owns this event
         """
-        from . import ObjectProxy  # noqa: F401
+        from . import ConsumedThing  # ruff: ignore[unused-import]
 
         self.resource = resource
         self.logger = logger
-        self.owner_inst = owner_inst  # type: ObjectProxy
+        self.owner_inst = owner_inst  # type: ConsumedThing
         self._subscribed = {}
         # self._sync_callbacks = []
         # self._async_callbacks = []

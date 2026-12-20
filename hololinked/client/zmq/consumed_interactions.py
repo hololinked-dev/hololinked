@@ -19,7 +19,7 @@ from hololinked.client.abstractions import (
 )
 from hololinked.client.exceptions import ReplyNotArrivedError, raise_local_exception
 from hololinked.constants import Operations
-from hololinked.core import Action, Thing  # noqa: F401
+from hololinked.core import Action, Thing  # ruff: ignore[unused-import]
 from hololinked.core.eventloop.payloads import SerializableData
 from hololinked.metadata.wot import ActionAffordance, EventAffordance, PropertyAffordance
 from hololinked.metadata.wot.forms import Form
@@ -93,9 +93,9 @@ class ZMQConsumedAffordanceMixin:
         self._thing_execution_context = {"fetch_execution_logs": False}
         self._last_zmq_response = None  # type: ResponseMessage | None
 
-        from hololinked.client import ObjectProxy
+        from hololinked.client import ConsumedThing
 
-        self.owner_inst: ObjectProxy
+        self.owner_inst: ConsumedThing
 
     def get_last_return_value(self, response: ResponseMessage, raise_exception: bool = False) -> Any:
         """
@@ -168,7 +168,7 @@ class ZMQConsumedAffordanceMixin:
         return ZMQConsumedAffordanceMixin.get_last_return_value(self, response, True)
 
 
-class ZMQAction(ZMQConsumedAffordanceMixin, ConsumedThingAction):  # noqa: D101
+class ZMQAction(ZMQConsumedAffordanceMixin, ConsumedThingAction):  # ruff: ignore[undocumented-public-class]
     # ZMQ method call abstraction
     # Dont add doc otherwise __doc__ in slots will conflict with class variable
 
@@ -213,7 +213,7 @@ class ZMQAction(ZMQConsumedAffordanceMixin, ConsumedThingAction):  # noqa: D101
         doc="cached return value of the last call to the method",
     )
 
-    def __call__(self, *args, **kwargs) -> Any:  # noqa: D102
+    def __call__(self, *args, **kwargs) -> Any:  # ruff: ignore[undocumented-public-method]
         if len(args) > 0:
             kwargs["__args__"] = args
         form = self.resource.retrieve_form(Operations.invokeaction, Form())  # works over ThingModel,
@@ -232,7 +232,7 @@ class ZMQAction(ZMQConsumedAffordanceMixin, ConsumedThingAction):  # noqa: D101
         self._last_zmq_response = response
         return ZMQConsumedAffordanceMixin.get_last_return_value(self, response, raise_exception=True)
 
-    async def async_call(self, *args, **kwargs) -> Any:  # noqa: D102
+    async def async_call(self, *args, **kwargs) -> Any:  # ruff: ignore[undocumented-public-method]
         if len(args) > 0:
             kwargs["__args__"] = args
         response = await self._async_zmq_client.async_execute(
@@ -253,7 +253,7 @@ class ZMQAction(ZMQConsumedAffordanceMixin, ConsumedThingAction):  # noqa: D101
         self._last_zmq_response = response
         return ZMQConsumedAffordanceMixin.get_last_return_value(self, response, raise_exception=True)
 
-    def oneway(self, *args, **kwargs) -> None:  # noqa: D102
+    def oneway(self, *args, **kwargs) -> None:  # ruff: ignore[undocumented-public-method]
         if len(args) > 0:
             kwargs["__args__"] = args
         self._sync_zmq_client.send_request(
@@ -273,7 +273,7 @@ class ZMQAction(ZMQConsumedAffordanceMixin, ConsumedThingAction):  # noqa: D101
             thing_execution_context=self._thing_execution_context,
         )
 
-    def noblock(self, *args, **kwargs) -> str:  # noqa: D102
+    def noblock(self, *args, **kwargs) -> str:  # ruff: ignore[undocumented-public-method]
         if len(args) > 0:
             kwargs["__args__"] = args
         msg_id = self._sync_zmq_client.send_request(
@@ -295,7 +295,7 @@ class ZMQAction(ZMQConsumedAffordanceMixin, ConsumedThingAction):  # noqa: D101
         return msg_id
 
 
-class ZMQProperty(ZMQConsumedAffordanceMixin, ConsumedThingProperty):  # noqa: D101
+class ZMQProperty(ZMQConsumedAffordanceMixin, ConsumedThingProperty):  # ruff: ignore[undocumented-public-class]
     # property get set abstraction
     # Dont add doc otherwise __doc__ in slots will conflict with class variable
 
@@ -341,7 +341,7 @@ class ZMQProperty(ZMQConsumedAffordanceMixin, ConsumedThingProperty):  # noqa: D
         doc="cached return value of the last call to the method",
     )
 
-    def set(self, value: Any) -> None:  # noqa: D102
+    def set(self, value: Any) -> None:  # ruff: ignore[undocumented-public-method]
         response = self._sync_zmq_client.execute(
             thing_id=self.resource.thing_id,
             objekt=self.resource.name,
@@ -360,7 +360,7 @@ class ZMQProperty(ZMQConsumedAffordanceMixin, ConsumedThingProperty):  # noqa: D
         self._last_zmq_response = response
         ZMQConsumedAffordanceMixin.get_last_return_value(self, response, True)
 
-    def get(self) -> Any:  # noqa: D102
+    def get(self) -> Any:  # ruff: ignore[undocumented-public-method]
         response = self._sync_zmq_client.execute(
             thing_id=self.resource.thing_id,
             objekt=self.resource.name,
@@ -374,7 +374,7 @@ class ZMQProperty(ZMQConsumedAffordanceMixin, ConsumedThingProperty):  # noqa: D
         self._last_zmq_response = response
         return ZMQConsumedAffordanceMixin.get_last_return_value(self, response, True)
 
-    async def async_set(self, value: Any) -> None:  # noqa: D102
+    async def async_set(self, value: Any) -> None:  # ruff: ignore[undocumented-public-method]
         response = await self._async_zmq_client.async_execute(
             thing_id=self.resource.thing_id,
             objekt=self.resource.name,
@@ -393,7 +393,7 @@ class ZMQProperty(ZMQConsumedAffordanceMixin, ConsumedThingProperty):  # noqa: D
         self._last_zmq_response = response
         ZMQConsumedAffordanceMixin.get_last_return_value(self, response, True)
 
-    async def async_get(self) -> Any:  # noqa: D102
+    async def async_get(self) -> Any:  # ruff: ignore[undocumented-public-method]
         response = await self._async_zmq_client.async_execute(
             thing_id=self.resource.thing_id,
             objekt=self.resource.name,
@@ -407,7 +407,7 @@ class ZMQProperty(ZMQConsumedAffordanceMixin, ConsumedThingProperty):  # noqa: D
         self._last_zmq_response = response
         return ZMQConsumedAffordanceMixin.get_last_return_value(self, response, True)
 
-    def oneway_set(self, value: Any) -> None:  # noqa: D102
+    def oneway_set(self, value: Any) -> None:  # ruff: ignore[undocumented-public-method]
         self._sync_zmq_client.send_request(
             thing_id=self.resource.thing_id,
             objekt=self.resource.name,
@@ -424,7 +424,7 @@ class ZMQProperty(ZMQConsumedAffordanceMixin, ConsumedThingProperty):  # noqa: D
             },
         )
 
-    def noblock_get(self) -> str:  # noqa: D102
+    def noblock_get(self) -> str:  # ruff: ignore[undocumented-public-method]
         msg_id = self._sync_zmq_client.send_request(
             thing_id=self.resource.thing_id,
             objekt=self.resource.name,
@@ -438,7 +438,7 @@ class ZMQProperty(ZMQConsumedAffordanceMixin, ConsumedThingProperty):  # noqa: D
         self.owner_inst._noblock_messages[msg_id] = self
         return msg_id
 
-    def noblock_set(self, value: Any) -> str:  # noqa: D102
+    def noblock_set(self, value: Any) -> str:  # ruff: ignore[undocumented-public-method]
         msg_id = self._sync_zmq_client.send_request(
             thing_id=self.resource.thing_id,
             objekt=self.resource.name,
@@ -458,7 +458,7 @@ class ZMQProperty(ZMQConsumedAffordanceMixin, ConsumedThingProperty):  # noqa: D
         return msg_id
 
 
-class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):  # noqa: D101
+class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):  # ruff: ignore[undocumented-public-class]
     # Dont add class doc otherwise __doc__ in slots will conflict with class variable
 
     __slots__ = ["_subscribed"]
@@ -485,7 +485,7 @@ class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):  # noqa: D101
         ConsumedThingEvent.__init__(self, resource=resource, logger=logger, owner_inst=owner_inst)
         ZMQConsumedAffordanceMixin.__init__(self, sync_client=None, async_client=None, **kwargs)  # type: ignore
 
-    def listen(  # noqa: D102
+    def listen(  # ruff: ignore[undocumented-public-method]
         self,
         form: Form,
         callbacks: list[Callable],
@@ -516,7 +516,7 @@ class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):  # noqa: D101
                     self.schedule_callbacks(callbacks, event_data, concurrent)
                 except BreakLoop:
                     break
-                except Exception as ex:  # noqa: BLE001
+                except Exception as ex:  # ruff: ignore[catch-exception-or-base-exception]
                     warnings.warn(
                         f"Uncaught exception from {self.resource.name} event - {ex!s}\n{traceback.format_exc()}",
                         category=RuntimeWarning,
@@ -525,7 +525,7 @@ class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):  # noqa: D101
             self._subscribed.pop(task_id, None)
             sync_event_client.exit()
 
-    async def async_listen(  # noqa: D102
+    async def async_listen(  # ruff: ignore[undocumented-public-method]
         self,
         form: Form,
         callbacks: list[Callable],
@@ -556,7 +556,7 @@ class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):  # noqa: D101
                     await self.async_schedule_callbacks(callbacks, event_data, concurrent)
                 except BreakLoop:
                     break
-                except Exception as ex:  # noqa: BLE001
+                except Exception as ex:  # ruff: ignore[catch-exception-or-base-exception]
                     warnings.warn(
                         f"Uncaught exception from {self.resource.name} event - {ex!s}\n{traceback.format_exc()}",
                         category=RuntimeWarning,
@@ -566,7 +566,7 @@ class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):  # noqa: D101
             self._subscribed.pop(task_id, None)
             async_event_client.exit()
 
-    def unsubscribe(self) -> None:  # noqa: D102
+    def unsubscribe(self) -> None:  # ruff: ignore[undocumented-public-method]
         for subscribed, client in list(self._subscribed.values()):
             if client:
                 client.stop_polling()
