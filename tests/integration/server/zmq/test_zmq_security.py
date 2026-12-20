@@ -10,9 +10,9 @@ from testkit.helpers import stop_all_runs
 from testkit.things import TestThing
 
 from hololinked.client.factory import ClientFactory
-from hololinked.client.proxy import ConsumedThing
 from hololinked.client.security import APIKeySecurity as ClientAPIKeySecurity
 from hololinked.client.security import BasicSecurity
+from hololinked.client.thing import ConsumedThing
 from hololinked.server.security import APIKeySecurity, BcryptBasicSecurity
 from hololinked.server.zmq.config import RuntimeConfig
 from hololinked.utils import uuid_hex

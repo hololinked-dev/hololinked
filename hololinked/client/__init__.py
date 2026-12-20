@@ -2,7 +2,7 @@
 
 from ..config import global_config  # ruff: ignore[unused-import]
 from .factory import ClientFactory as ClientFactory
-from .proxy import ConsumedThing as ConsumedThing
+from .thing import ConsumedThing as ConsumedThing
 
 
 from .security import (  # ruff: ignore[unused-import], isort: skip
