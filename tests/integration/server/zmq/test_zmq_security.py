@@ -10,7 +10,7 @@ from testkit.helpers import stop_all_runs
 from testkit.things import TestThing
 
 from hololinked.client.factory import ClientFactory
-from hololinked.client.proxy import ObjectProxy
+from hololinked.client.proxy import ConsumedThing
 from hololinked.client.security import APIKeySecurity as ClientAPIKeySecurity
 from hololinked.client.security import BasicSecurity
 from hololinked.server.security import APIKeySecurity, BcryptBasicSecurity
@@ -40,7 +40,7 @@ def secured_thing(apikey_scheme: tuple[APIKeySecurity, str]) -> Generator[TestTh
         stop_all_runs()
 
 
-def connect(thing: TestThing, apikey: str | None = None) -> ObjectProxy:
+def connect(thing: TestThing, apikey: str | None = None) -> ConsumedThing:
     return ClientFactory.zmq(
         server_id=thing.id,
         thing_id=thing.id,

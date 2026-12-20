@@ -2,7 +2,7 @@ import itertools
 import ssl
 import time
 
-from typing import Generator
+from collections.abc import Generator
 
 import pytest
 
@@ -12,7 +12,7 @@ from testcontainers.mqtt import (
 from testkit.helpers import stop_all_runs, wait_until_server_ready
 from testkit.things import TestThing
 
-from hololinked.client import ClientFactory, ObjectProxy
+from hololinked.client import ClientFactory, ConsumedThing
 from hololinked.server import run
 from hololinked.server.http.server import HTTPServer
 from hololinked.server.mqtt.server import MQTTPublisher
@@ -49,7 +49,6 @@ def thing2() -> TestThing:
 
 
 @pytest.fixture(scope="module")
-@pytest.mark.asyncio
 def things(
     mosquitto_container: MosquittoContainer,  # place holder to boot it up
     thing1: TestThing,
@@ -101,12 +100,12 @@ def td2_endpoint(things: tuple[TestThing, TestThing], http_port: int) -> str:
 
 
 @pytest.fixture(scope="module")
-def object_proxy_thing1_http(td1_endpoint: str) -> "ObjectProxy":
+def object_proxy_thing1_http(td1_endpoint: str) -> "ConsumedThing":
     return ClientFactory.http(url=td1_endpoint, ignore_TD_errors=True)
 
 
 @pytest.fixture(scope="module")
-def object_proxy_thing2_http(td2_endpoint: str) -> "ObjectProxy":
+def object_proxy_thing2_http(td2_endpoint: str) -> "ConsumedThing":
     return ClientFactory.http(url=td2_endpoint, ignore_TD_errors=True)
 
 
@@ -116,7 +115,7 @@ async def object_proxy_thing1_mqtt(
     mqtt_port: int,
     mqtt_ssl: ssl.SSLContext,
     things: tuple[TestThing, TestThing],
-) -> "ObjectProxy":
+) -> "ConsumedThing":
     thing1, _ = things
     return ClientFactory.mqtt(
         hostname=mqtt_host,
@@ -134,7 +133,7 @@ async def object_proxy_thing2_mqtt(
     mqtt_port: int,
     mqtt_ssl: ssl.SSLContext,
     things: tuple[TestThing, TestThing],
-) -> "ObjectProxy":
+) -> "ConsumedThing":
     _, thing2 = things
     return ClientFactory.mqtt(
         hostname=mqtt_host,
@@ -147,7 +146,7 @@ async def object_proxy_thing2_mqtt(
 
 
 @pytest.fixture(scope="module")
-def object_proxy_thing1_zmq(things: tuple[TestThing, TestThing]) -> "ObjectProxy":
+def object_proxy_thing1_zmq(things: tuple[TestThing, TestThing]) -> "ConsumedThing":
     thing1, _ = things
     return ClientFactory.zmq(
         access_point="IPC",
@@ -158,7 +157,7 @@ def object_proxy_thing1_zmq(things: tuple[TestThing, TestThing]) -> "ObjectProxy
 
 
 @pytest.fixture(scope="module")
-def object_proxy_thing2_zmq(things: tuple[TestThing, TestThing]) -> "ObjectProxy":
+def object_proxy_thing2_zmq(things: tuple[TestThing, TestThing]) -> "ConsumedThing":
     _, thing2 = things
     return ClientFactory.zmq(
         access_point="IPC",
@@ -169,10 +168,10 @@ def object_proxy_thing2_zmq(things: tuple[TestThing, TestThing]) -> "ObjectProxy
 
 
 async def test_01_rw_properties(
-    object_proxy_thing1_http: "ObjectProxy",
-    object_proxy_thing1_zmq: "ObjectProxy",
-    object_proxy_thing2_http: "ObjectProxy",
-    object_proxy_thing2_zmq: "ObjectProxy",
+    object_proxy_thing1_http: "ConsumedThing",
+    object_proxy_thing1_zmq: "ConsumedThing",
+    object_proxy_thing2_http: "ConsumedThing",
+    object_proxy_thing2_zmq: "ConsumedThing",
 ):
     assert object_proxy_thing1_http.read_property("string_prop") == object_proxy_thing1_zmq.read_property("string_prop")
     assert object_proxy_thing2_http.read_property("string_prop") == object_proxy_thing2_zmq.read_property("string_prop")
@@ -186,9 +185,9 @@ async def test_01_rw_properties(
 
 
 async def test_02_observe_properties(
-    object_proxy_thing1_http: "ObjectProxy",
-    object_proxy_thing1_mqtt: "ObjectProxy",
-    object_proxy_thing1_zmq: "ObjectProxy",
+    object_proxy_thing1_http: "ConsumedThing",
+    object_proxy_thing1_mqtt: "ConsumedThing",
+    object_proxy_thing1_zmq: "ConsumedThing",
 ):
     observed_values_http = []
     observed_values_mqtt = []
@@ -235,10 +234,10 @@ async def test_02_observe_properties(
 
 
 async def test_03_invoke_action(
-    object_proxy_thing1_http: "ObjectProxy",
-    object_proxy_thing1_zmq: "ObjectProxy",
-    object_proxy_thing2_http: "ObjectProxy",
-    object_proxy_thing2_zmq: "ObjectProxy",
+    object_proxy_thing1_http: "ConsumedThing",
+    object_proxy_thing1_zmq: "ConsumedThing",
+    object_proxy_thing2_http: "ConsumedThing",
+    object_proxy_thing2_zmq: "ConsumedThing",
 ):
     object_proxy_thing1_http.invoke_action("set_non_remote_number_prop", 10)
     assert object_proxy_thing1_zmq.invoke_action("get_non_remote_number_prop") == 10
@@ -248,9 +247,9 @@ async def test_03_invoke_action(
 
 
 async def test_04_subscribe_event(
-    object_proxy_thing2_http: "ObjectProxy",
-    object_proxy_thing2_mqtt: "ObjectProxy",
-    object_proxy_thing2_zmq: "ObjectProxy",
+    object_proxy_thing2_http: "ConsumedThing",
+    object_proxy_thing2_mqtt: "ConsumedThing",
+    object_proxy_thing2_zmq: "ConsumedThing",
 ):
     observed_values_http = []
     observed_values_mqtt = []

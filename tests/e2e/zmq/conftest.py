@@ -1,4 +1,5 @@
-from typing import Any, Generator
+from collections.abc import Generator
+from typing import Any
 
 import pytest
 
@@ -6,7 +7,7 @@ from testkit.helpers import stop_all_runs
 from testkit.things import TestThing
 
 from hololinked.client.factory import ClientFactory
-from hololinked.client.proxy import ObjectProxy
+from hololinked.client.proxy import ConsumedThing
 from hololinked.utils import uuid_hex
 
 
@@ -27,7 +28,7 @@ def thing_model(thing: TestThing) -> dict[str, Any]:
 
 
 @pytest.fixture(scope="class")
-def client(thing: TestThing, access_point: str) -> Generator[ObjectProxy, None, None]:
+def client(thing: TestThing, access_point: str) -> Generator[ConsumedThing, None, None]:
     client = ClientFactory.zmq(
         server_id=thing.id,
         thing_id=thing.id,

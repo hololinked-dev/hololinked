@@ -6,9 +6,10 @@ import os
 import random
 import time
 
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Generator
+from typing import Any
 
 import httpx
 import pytest
@@ -24,7 +25,7 @@ from testkit.helpers import (
 )
 from testkit.things import OceanOpticsSpectrometer
 
-from hololinked.client import ClientFactory, ObjectProxy
+from hololinked.client import ClientFactory, ConsumedThing
 from hololinked.client.security import APIKeySecurity as ClientAPIKeySecurity
 from hololinked.client.security import OAuthDirectAccessGrant
 from hololinked.config import global_config
@@ -132,7 +133,7 @@ def td_endpoint(thing: OceanOpticsSpectrometer, port: int) -> str:
 
 
 @pytest.fixture(scope="function")
-def object_proxy(td_endpoint: str) -> "ObjectProxy":
+def object_proxy(td_endpoint: str) -> "ConsumedThing":
     return ClientFactory.http(url=td_endpoint)
 
 
@@ -382,7 +383,7 @@ def do_a_path_e2e(session: requests.Session, endpoint: tuple[str, str, Any], **r
     assert "Access-Control-Allow-Headers" in response.headers
     assert "Access-Control-Allow-Methods" in response.headers
     allow_methods = response.headers.get("Access-Control-Allow-Methods", [])
-    assert (  # noqa
+    assert (  # ruff: ignore[assert-tuple]
         method.upper() in allow_methods,
         f"Method {method} not allowed in {allow_methods}",
     )
@@ -580,8 +581,8 @@ def test_10_forms_generation(session: requests.Session, td_endpoint: str) -> Non
             assert "op" in form
 
 
-async def test_11_object_proxy_basic(object_proxy: ObjectProxy) -> None:
-    assert isinstance(object_proxy, ObjectProxy)
+async def test_11_object_proxy_basic(object_proxy: ConsumedThing) -> None:
+    assert isinstance(object_proxy, ConsumedThing)
     assert object_proxy.test_echo("Hello World!") == "Hello World!"
     assert await object_proxy.async_invoke_action("test_echo", "Hello World!") == "Hello World!"
     assert object_proxy.read_property("max_intensity") == 16384
