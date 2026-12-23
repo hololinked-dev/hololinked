@@ -39,12 +39,7 @@ class ConsumedThing:
             "_allow_foreign_attributes",
             "id",
             "logger",
-            "td",
-            "execution_timeout",
-            "invokation_timeout",
-            "_execution_timeout",
-            "_invokation_timeout",
-            "_events",
+            "_td",
             "_noblock_messages",
             "_schema_validator",
             "_security",
@@ -83,12 +78,12 @@ class ConsumedThing:
                 security scheme to be used for authentication
         """
         self.id = id
+        self.logger = kwargs.pop("logger", structlog.get_logger())
+        self._td = kwargs.get("td", {})  # type: dict[str, Any]
         self._allow_foreign_attributes = kwargs.get("allow_foreign_attributes", False)
         self._noblock_messages = {}  # type: dict[str, ConsumedThingAction | ConsumedThingProperty]
         self._schema_validator = kwargs.get("schema_validator")
         self._security = kwargs.get("security")  # type: BasicSecurity | APIKeySecurity | None
-        self.logger = kwargs.pop("logger", structlog.get_logger())
-        self.td = kwargs.get("td", {})  # type: dict[str, Any]
 
     def __getattribute__(self, name: str) -> Any:
         obj = super().__getattribute__(name)
@@ -138,7 +133,7 @@ class ConsumedThing:
         return hash(self.id)
 
     def __contains__(self, name: str) -> bool:
-        return any(name in self.td.get(kind, {}) for kind in ("properties", "actions", "events"))
+        return any(name in self.TD.get(kind, {}) for kind in ("properties", "actions", "events"))
 
     def invoke_action(self, name: str, *args, **kwargs) -> Any:
         """
@@ -173,7 +168,7 @@ class ConsumedThing:
         """
         action = getattr(self, name, None)  # type: ConsumedThingAction
         if not action:
-            raise AttributeError(f"No action named {name} in Thing {self.td['id']}")
+            raise AttributeError(f"No action named {name}")
         oneway = kwargs.pop("oneway", False)
         noblock = kwargs.pop("noblock", False)
         if noblock:
@@ -212,7 +207,7 @@ class ConsumedThing:
         """
         action = getattr(self, name, None)  # type: ConsumedThingAction
         if not action:
-            raise AttributeError(f"No remote action named {name}")
+            raise AttributeError(f"No action named {name}")
         return await action.async_call(*args, **kwargs)
 
     def read_property(self, name: str, noblock: bool = False) -> Any:
@@ -358,7 +353,10 @@ class ConsumedThing:
         """
         method = getattr(self, "_get_properties", None)  # type: ConsumedThingAction
         if not method:
-            raise RuntimeError("Client did not load server resources correctly. Report issue at github.")
+            raise RuntimeError(
+                "Client did not load server resources correctly. Cannot issue read multiple properties. "
+                "Report issue at github."
+            )
         if noblock:
             return method.noblock(names=names)
         else:
@@ -397,7 +395,10 @@ class ConsumedThing:
             raise ValueError("no properties given to set_properties")
         method = getattr(self, "_set_properties", None)  # type: ConsumedThingAction
         if not method:
-            raise RuntimeError("Client did not load server resources correctly. Report issue at github.")
+            raise RuntimeError(
+                "Client did not load server resources correctly. Cannot issue write multiple properties. "
+                "Report issue at github."
+            )
         if oneway:
             method.oneway(**properties)
         elif noblock:
@@ -432,7 +433,10 @@ class ConsumedThing:
         # TODO, actually noblock could be fine for async calls too
         method = getattr(self, "_get_properties", None)  # type: ConsumedThingAction
         if not method:
-            raise RuntimeError("Client did not load server resources correctly. Report issue at github.")
+            raise RuntimeError(
+                "Client did not load server resources correctly. Cannot issue (async) read multiple properties. "
+                "Report issue at github."
+            )
         return await method.async_call(names=names)
 
     async def async_write_multiple_properties(self, **properties: dict[str, Any]) -> None:
@@ -458,7 +462,10 @@ class ConsumedThing:
             raise ValueError("no properties given to set_properties")
         method = getattr(self, "_set_properties", None)  # type: ConsumedThingAction
         if not method:
-            raise RuntimeError("Client did not load server resources correctly. Report issue at github.")
+            raise RuntimeError(
+                "Client did not load server resources correctly. Cannot issue (async) write multiple properties. "
+                "Report issue at github."
+            )
         await method.async_call(**properties)
 
     def observe_property(
@@ -495,7 +502,7 @@ class ConsumedThing:
         """
         event = getattr(self, f"{name}_change_event", None)  # type: ConsumedThingEvent
         if not event:
-            raise AttributeError(f"No events for property {name} or property not found")
+            raise AttributeError(f"No change events for property {name} or property not found")
         self.subscribe_event(
             name=f"{name}_change_event",
             callbacks=callbacks,
@@ -520,7 +527,7 @@ class ConsumedThing:
         """
         event = getattr(self, f"{name}_change_event", None)  # type: ConsumedThingEvent
         if not event:
-            raise AttributeError(f"No events for property {name} or property not found")
+            raise AttributeError(f"No change events for property {name} or property not found")
         event.unsubscribe()
 
     def subscribe_event(
@@ -634,12 +641,12 @@ class ConsumedThing:
     @property
     def thing_id(self) -> str:
         """Thing ID this client is connected to."""
-        return self.td.get("id", None)
+        return self.TD.get("id", None)
 
     @property
     def TD(self) -> dict[str, Any]:
         """Thing Description of the consumed thing."""
-        return self.td
+        return self._td
 
 
 __all__ = ["ConsumedThing"]
