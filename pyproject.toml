@@ -190,6 +190,7 @@ lines-after-imports = 2
 [tool.ruff.lint.per-file-ignores]
 "hololinked/*.py" = ["DOC502"]
 "hololinked/serializers/*.py" = ["D102"]
+"hololinked/client/*/consumed_interactions.py" = ["D101", "D102"]
 "tests/**/*.py" = ["D", "DOC"]
 
 [tool.ruff.lint.pydocstyle]

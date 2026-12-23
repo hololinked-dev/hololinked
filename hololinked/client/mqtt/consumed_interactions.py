@@ -20,7 +20,7 @@ from hololinked.metadata.wot.interaction_affordance import (
 )
 
 
-class MQTTConsumer(ConsumedThingEvent):  # noqa: D101
+class MQTTConsumer(ConsumedThingEvent):
     # An MQTT event consumer, both sync and async,
     # please dont add classdoc
 
@@ -77,7 +77,7 @@ class MQTTConsumer(ConsumedThingEvent):  # noqa: D101
         form = resource.retrieve_form(op, None)
         self.topic = (form.mqv_topic if form else None) or f"{resource.thing_id}/{resource.name}"
 
-    def listen(  # noqa: D102
+    def listen(
         self,
         form: Form,
         callbacks: list[Callable],
@@ -110,7 +110,7 @@ class MQTTConsumer(ConsumedThingEvent):  # noqa: D101
 
         self.sync_client.message_callback_add(self.topic, on_topic_message)
 
-    async def async_listen(  # noqa: D102
+    async def async_listen(
         self,
         form: Form,
         callbacks: list[Callable],
@@ -148,6 +148,6 @@ class MQTTConsumer(ConsumedThingEvent):  # noqa: D101
                 self.logger.error(f"Error handling MQTT message for topic {self.topic} - {ex}", exc_info=True)
         await self.async_client.unsubscribe(self.topic)
 
-    def unsubscribe(self) -> None:  # noqa: D102
+    def unsubscribe(self) -> None:
         self.subscribed = False
         self.sync_client.message_callback_remove(self.topic)

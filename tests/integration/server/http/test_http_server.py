@@ -383,7 +383,7 @@ def do_a_path_e2e(session: requests.Session, endpoint: tuple[str, str, Any], **r
     assert "Access-Control-Allow-Headers" in response.headers
     assert "Access-Control-Allow-Methods" in response.headers
     allow_methods = response.headers.get("Access-Control-Allow-Methods", [])
-    assert (  # ruff: ignore[assert-tuple]
+    assert (  # noqa
         method.upper() in allow_methods,
         f"Method {method} not allowed in {allow_methods}",
     )
