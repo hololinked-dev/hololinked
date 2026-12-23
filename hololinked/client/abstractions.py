@@ -41,7 +41,7 @@ from hololinked.metadata.wot.forms import Form
 from hololinked.utils import get_current_async_loop
 
 
-class ConsumedThingAction:  # ruff: ignore[undocumented-public-class]  # Dont add class doc otherwise it will conflict with __doc__ in slots
+class ConsumedThingAction:  # noqa: D101  # Dont add class doc otherwise it will conflict with __doc__ in slots
     # Client side action call abstraction. Subclasss from here to implement protocol specific action call.
 
     if TYPE_CHECKING:
@@ -69,7 +69,7 @@ class ConsumedThingAction:  # ruff: ignore[undocumented-public-class]  # Dont ad
         logger: structlog.stdlib.BoundLogger
             logger instance
         """
-        from . import ConsumedThing  # ruff: ignore[unused-import]
+        from . import ConsumedThing  # noqa: F401
 
         self.resource = resource
         self.owner_inst = owner_inst  # type: ConsumedThing
@@ -186,7 +186,7 @@ class ConsumedThingAction:  # ruff: ignore[undocumented-public-class]  # Dont ad
         return self.resource.name == other.resource.name
 
 
-class ConsumedThingProperty:  # ruff: ignore[undocumented-public-class] # Dont add class doc otherwise it will conflict with __doc__ in slots
+class ConsumedThingProperty:  # noqa: D101 # Dont add class doc otherwise it will conflict with __doc__ in slots
     # property get set abstraction
 
     if TYPE_CHECKING:
@@ -209,7 +209,7 @@ class ConsumedThingProperty:  # ruff: ignore[undocumented-public-class] # Dont a
         logger: structlog.stdlib.BoundLogger
             logger instance
         """
-        from . import ConsumedThing  # ruff: ignore[unused-import]
+        from . import ConsumedThing  # noqa: F401
 
         self.resource = resource
         self.owner_inst = owner_inst  # type: ConsumedThing
@@ -354,7 +354,8 @@ class ConsumedThingProperty:  # ruff: ignore[undocumented-public-class] # Dont a
         raise NotImplementedError("implement property read_reply per protocol")
 
 
-class ConsumedThingEvent:  # ruff: ignore[undocumented-public-class] # Dont add class doc otherwise it will conflict with __doc__ in slots
+
+class ConsumedThingEvent:  # noqa: D101 # Dont add class doc otherwise it will conflict with __doc__ in slots
     # event subscription
 
     if TYPE_CHECKING:
@@ -382,7 +383,7 @@ class ConsumedThingEvent:  # ruff: ignore[undocumented-public-class] # Dont add 
         owner_inst: Any
             the parent object that owns this event
         """
-        from . import ConsumedThing  # ruff: ignore[unused-import]
+        from . import ConsumedThing  # noqa: F401
 
         self.resource = resource
         self.logger = logger

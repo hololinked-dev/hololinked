@@ -10,7 +10,7 @@ from hololinked.client.abstractions import (
     ConsumedThingEvent,
     ConsumedThingProperty,
 )
-from hololinked.client.security import APIKeySecurity, BasicSecurity  # ruff: ignore[unused-import]
+from hololinked.client.security import APIKeySecurity, BasicSecurity  # noqa: F401
 
 
 class ConsumedThing:
