@@ -6,9 +6,10 @@ import os
 import random
 import time
 
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Generator
+from typing import Any
 
 import httpx
 import pytest
@@ -24,7 +25,7 @@ from testkit.helpers import (
 )
 from testkit.things import OceanOpticsSpectrometer
 
-from hololinked.client import ClientFactory, ObjectProxy
+from hololinked.client import ClientFactory, ConsumedThing
 from hololinked.client.security import APIKeySecurity as ClientAPIKeySecurity
 from hololinked.client.security import OAuthDirectAccessGrant
 from hololinked.config import global_config
@@ -132,7 +133,7 @@ def td_endpoint(thing: OceanOpticsSpectrometer, port: int) -> str:
 
 
 @pytest.fixture(scope="function")
-def object_proxy(td_endpoint: str) -> "ObjectProxy":
+def object_proxy(td_endpoint: str) -> "ConsumedThing":
     return ClientFactory.http(url=td_endpoint)
 
 
@@ -580,8 +581,8 @@ def test_10_forms_generation(session: requests.Session, td_endpoint: str) -> Non
             assert "op" in form
 
 
-async def test_11_object_proxy_basic(object_proxy: ObjectProxy) -> None:
-    assert isinstance(object_proxy, ObjectProxy)
+async def test_11_object_proxy_basic(object_proxy: ConsumedThing) -> None:
+    assert isinstance(object_proxy, ConsumedThing)
     assert object_proxy.test_echo("Hello World!") == "Hello World!"
     assert await object_proxy.async_invoke_action("test_echo", "Hello World!") == "Hello World!"
     assert object_proxy.read_property("max_intensity") == 16384
@@ -602,9 +603,9 @@ def test_12_object_proxy_with_basic_auth(port: int) -> None:
             username="cliuser",
             password="clipass",
         )
-        assert len(object_proxy.td["security"]) > 0
-        assert security_scheme.name in object_proxy.td["security"]
-        assert security_scheme.name in object_proxy.td["securityDefinitions"]
+        assert len(object_proxy.TD["security"]) > 0
+        assert security_scheme.name in object_proxy.TD["security"]
+        assert security_scheme.name in object_proxy.TD["securityDefinitions"]
 
         assert object_proxy.read_property("max_intensity") == 16384
 
@@ -627,9 +628,9 @@ def test_13_object_proxy_with_apikey(port: int) -> None:
             url=td_endpoint,
             security=ClientAPIKeySecurity(value=apikey),
         )
-        assert len(object_proxy.td["security"]) > 0
-        assert security_scheme.name in object_proxy.td["security"]
-        assert object_proxy.td["securityDefinitions"][security_scheme.name] == {
+        assert len(object_proxy.TD["security"]) > 0
+        assert security_scheme.name in object_proxy.TD["security"]
+        assert object_proxy.TD["securityDefinitions"][security_scheme.name] == {
             "scheme": "apikey",
             "description": "API Key Authentication",
             "in": "header",
@@ -692,9 +693,9 @@ def test_14_object_proxy_with_oidc(port: int) -> None:
             url=td_endpoint,
             security=client_security,
         )
-        assert len(object_proxy.td["security"]) > 0
-        assert oidc_security.name in object_proxy.td["security"]
-        assert oidc_security.name in object_proxy.td["securityDefinitions"]
+        assert len(object_proxy.TD["security"]) > 0
+        assert oidc_security.name in object_proxy.TD["security"]
+        assert oidc_security.name in object_proxy.TD["securityDefinitions"]
 
         with pytest.raises(httpx.HTTPStatusError) as excinfo:
             ClientFactory.http(url=td_endpoint)

@@ -13,7 +13,7 @@ from hololinked.client.abstractions import (
 from hololinked.client.security import APIKeySecurity, BasicSecurity  # noqa: F401
 
 
-class ObjectProxy:
+class ConsumedThing:
     """
     Procedural/scripting client for `Thing`.
 
@@ -39,19 +39,14 @@ class ObjectProxy:
             "_allow_foreign_attributes",
             "id",
             "logger",
-            "td",
-            "execution_timeout",
-            "invokation_timeout",
-            "_execution_timeout",
-            "_invokation_timeout",
-            "_events",
+            "_td",
             "_noblock_messages",
             "_schema_validator",
             "_security",
         ]
     )
     """
-    Attributes of ObjectProxy that are not dynamically populated from the server and are used for internal logic 
+    Attributes of ConsumedThing that are not dynamically populated from the server and are used for internal logic 
     of the client. Dynamic properties are not supported unless `allow_foreign_attributes` is set to `True`.
     """
 
@@ -83,23 +78,23 @@ class ObjectProxy:
                 security scheme to be used for authentication
         """
         self.id = id
+        self.logger = kwargs.pop("logger", structlog.get_logger())
+        self._td = kwargs.get("td", {})  # type: dict[str, Any]
         self._allow_foreign_attributes = kwargs.get("allow_foreign_attributes", False)
         self._noblock_messages = {}  # type: dict[str, ConsumedThingAction | ConsumedThingProperty]
-        self._schema_validator = kwargs.get("schema_validator", None)
-        self._security = kwargs.get("security", None)  # type: BasicSecurity | APIKeySecurity | None
-        self.logger = kwargs.pop("logger", structlog.get_logger())
-        self.td = kwargs.get("td", {})  # type: dict[str, Any]
+        self._schema_validator = kwargs.get("schema_validator")
+        self._security = kwargs.get("security")  # type: BasicSecurity | APIKeySecurity | None
 
-    def __getattribute__(self, name: str) -> Any:  # noqa: D105
+    def __getattribute__(self, name: str) -> Any:
         obj = super().__getattribute__(name)
         if isinstance(obj, ConsumedThingProperty):
             return obj.get()
         return obj
 
-    def __setattr__(self, name: str, value: Any) -> None:  # noqa: D105
+    def __setattr__(self, name: str, value: Any) -> None:
         if (
-            name in ObjectProxy._own_attrs
-            or (name not in self.__dict__ and isinstance(value, ObjectProxy.__allowed_attribute_types__))
+            name in ConsumedThing._own_attrs
+            or (name not in self.__dict__ and isinstance(value, ConsumedThing.__allowed_attribute_types__))
             or self._allow_foreign_attributes
         ):
             # allowed attribute types are ConsumedThingProperty and ConsumedThingAction defined after this class
@@ -109,39 +104,36 @@ class ObjectProxy:
             if isinstance(obj, ConsumedThingProperty):
                 obj.set(value=value)
                 return
-            raise AttributeError(f"Cannot set attribute {name} again to ObjectProxy for {self.id}.")
+            raise AttributeError(f"Cannot set attribute {name} again to ConsumedThing for {self.id}.")
         raise AttributeError(
-            f"Cannot set foreign attribute {name} to ObjectProxy for {self.id}."
+            f"Cannot set foreign attribute {name} to ConsumedThing for {self.id}."
             + "Given attribute not found in server object."
         )
 
-    def __repr__(self) -> str:  # noqa: D105
-        return f"ObjectProxy {self.id}"
+    def __repr__(self) -> str:
+        return f"ConsumedThing {self.id}"
 
-    def __enter__(self):  # noqa: D105
+    def __enter__(self):
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback):  # noqa: D105
+    def __exit__(self, exc_type, exc_value, traceback):
         pass
 
-    def __eq__(self, other) -> bool:  # noqa: D105
+    def __eq__(self, other) -> bool:
         if other is self:
             return True
-        return isinstance(other, ObjectProxy) and other.id == self.id and other.TD == self.TD
+        return isinstance(other, ConsumedThing) and other.id == self.id and other.TD == self.TD
 
-    def __ne__(self, other) -> bool:  # noqa: D105
-        if other and isinstance(other, ObjectProxy):
+    def __ne__(self, other) -> bool:
+        if other and isinstance(other, ConsumedThing):
             return other.id != self.id or other.TD != self.TD
         return True
 
-    def __hash__(self) -> int:  # noqa: D105
+    def __hash__(self) -> int:
         return hash(self.id)
 
-    # @abstractmethod
-    # def is_supported_interaction(self, td, name):
-    #     """Returns True if the any of the Forms for the Interaction
-    #     with the given name is supported in this Protocol Binding client."""
-    #     raise NotImplementedError()
+    def __contains__(self, name: str) -> bool:
+        return any(name in self.TD.get(kind, {}) for kind in ("properties", "actions", "events"))
 
     def invoke_action(self, name: str, *args, **kwargs) -> Any:
         """
@@ -176,7 +168,7 @@ class ObjectProxy:
         """
         action = getattr(self, name, None)  # type: ConsumedThingAction
         if not action:
-            raise AttributeError(f"No action named {name} in Thing {self.td['id']}")
+            raise AttributeError(f"No action named {name}")
         oneway = kwargs.pop("oneway", False)
         noblock = kwargs.pop("noblock", False)
         if noblock:
@@ -215,7 +207,7 @@ class ObjectProxy:
         """
         action = getattr(self, name, None)  # type: ConsumedThingAction
         if not action:
-            raise AttributeError(f"No remote action named {name}")
+            raise AttributeError(f"No action named {name}")
         return await action.async_call(*args, **kwargs)
 
     def read_property(self, name: str, noblock: bool = False) -> Any:
@@ -361,7 +353,10 @@ class ObjectProxy:
         """
         method = getattr(self, "_get_properties", None)  # type: ConsumedThingAction
         if not method:
-            raise RuntimeError("Client did not load server resources correctly. Report issue at github.")
+            raise RuntimeError(
+                "Client did not load server resources correctly. Cannot issue read multiple properties. "
+                "Report issue at github."
+            )
         if noblock:
             return method.noblock(names=names)
         else:
@@ -400,7 +395,10 @@ class ObjectProxy:
             raise ValueError("no properties given to set_properties")
         method = getattr(self, "_set_properties", None)  # type: ConsumedThingAction
         if not method:
-            raise RuntimeError("Client did not load server resources correctly. Report issue at github.")
+            raise RuntimeError(
+                "Client did not load server resources correctly. Cannot issue write multiple properties. "
+                "Report issue at github."
+            )
         if oneway:
             method.oneway(**properties)
         elif noblock:
@@ -435,7 +433,10 @@ class ObjectProxy:
         # TODO, actually noblock could be fine for async calls too
         method = getattr(self, "_get_properties", None)  # type: ConsumedThingAction
         if not method:
-            raise RuntimeError("Client did not load server resources correctly. Report issue at github.")
+            raise RuntimeError(
+                "Client did not load server resources correctly. Cannot issue (async) read multiple properties. "
+                "Report issue at github."
+            )
         return await method.async_call(names=names)
 
     async def async_write_multiple_properties(self, **properties: dict[str, Any]) -> None:
@@ -461,7 +462,10 @@ class ObjectProxy:
             raise ValueError("no properties given to set_properties")
         method = getattr(self, "_set_properties", None)  # type: ConsumedThingAction
         if not method:
-            raise RuntimeError("Client did not load server resources correctly. Report issue at github.")
+            raise RuntimeError(
+                "Client did not load server resources correctly. Cannot issue (async) write multiple properties. "
+                "Report issue at github."
+            )
         await method.async_call(**properties)
 
     def observe_property(
@@ -498,7 +502,7 @@ class ObjectProxy:
         """
         event = getattr(self, f"{name}_change_event", None)  # type: ConsumedThingEvent
         if not event:
-            raise AttributeError(f"No events for property {name} or property not found")
+            raise AttributeError(f"No change events for property {name} or property not found")
         self.subscribe_event(
             name=f"{name}_change_event",
             callbacks=callbacks,
@@ -523,7 +527,7 @@ class ObjectProxy:
         """
         event = getattr(self, f"{name}_change_event", None)  # type: ConsumedThingEvent
         if not event:
-            raise AttributeError(f"No events for property {name} or property not found")
+            raise AttributeError(f"No change events for property {name} or property not found")
         event.unsubscribe()
 
     def subscribe_event(
@@ -637,12 +641,12 @@ class ObjectProxy:
     @property
     def thing_id(self) -> str:
         """Thing ID this client is connected to."""
-        return self.td.get("id", None)
+        return self.TD["id"]
 
     @property
     def TD(self) -> dict[str, Any]:
         """Thing Description of the consumed thing."""
-        return self.td
+        return self._td
 
 
-__all__ = ["ObjectProxy"]
+__all__ = ["ConsumedThing"]

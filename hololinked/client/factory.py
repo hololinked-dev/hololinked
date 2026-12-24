@@ -16,13 +16,13 @@ from hololinked.client.abstractions import (
     ConsumedThingEvent,
     ConsumedThingProperty,
 )
-from hololinked.client.proxy import ObjectProxy
 from hololinked.client.security import (
     APIKeySecurity,
     BasicSecurity,
     OAuth2Security,
     OAuthDirectAccessGrant,
 )
+from hololinked.client.thing import ConsumedThing
 from hololinked.constants import ZMQ_TRANSPORTS
 from hololinked.core import Thing
 from hololinked.metadata.wot.forms import Form
@@ -37,7 +37,9 @@ from hololinked.utils import uuid_hex
 if TYPE_CHECKING:
     # aiomqtt is the `mqtt` extra, so only `ClientFactory.mqtt()` may import it - and it does, locally
     from paho.mqtt.client import Client as PahoMQTTClient
-    from paho.mqtt.client import MQTTMessage, MQTTProtocolVersion
+    from paho.mqtt.client import ConnectFlags, MQTTMessage, MQTTProtocolVersion
+    from paho.mqtt.properties import Properties
+    from paho.mqtt.reasoncodes import ReasonCode
 
 
 class ClientFactory:
@@ -68,7 +70,7 @@ class ClientFactory:
         thing_id: str,
         access_point: str = ZMQ_TRANSPORTS.IPC,
         **kwargs,
-    ) -> ObjectProxy:
+    ) -> ConsumedThing:
         """
         Create a ZMQ client for the specified server and thing.
 
@@ -149,8 +151,8 @@ class ClientFactory:
 
         Returns
         -------
-        ObjectProxy
-            An `ObjectProxy` instance representing the remote `Thing` with ZMQ protocol.
+        ConsumedThing
+            An `ConsumedThing` instance representing the remote `Thing` with ZMQ protocol.
 
         Raises
         ------
@@ -186,7 +188,7 @@ class ClientFactory:
         )
 
         # an unsupported scheme fails here, rather than being silently ignored and rejected by the server later
-        security = kwargs.get("security", None)
+        security = kwargs.get("security")
         if security is not None and not isinstance(security, APIKeySecurity):
             raise ValueError(f"ZMQ client supports only APIKeySecurity, got {type(security).__name__}")
         authorization = f"apikey {security.value}" if security is not None else ""
@@ -222,12 +224,12 @@ class ClientFactory:
         )
         TD = FetchTD(
             ignore_errors=ignore_TD_errors,
-            protocol=access_point.split("://")[0].upper() if access_point else "IPC",
+            protocol=access_point.split("://", maxsplit=1)[0].upper() if access_point else "IPC",
             skip_names=skip_interaction_affordances,
         )  # dict[str, Any]
 
-        # create ObjectProxy
-        object_proxy = ObjectProxy(
+        # create ConsumedThing
+        object_proxy = ConsumedThing(
             id=id,
             td=TD,
             logger=logger,
@@ -298,7 +300,7 @@ class ClientFactory:
         return object_proxy
 
     @staticmethod
-    def http(url: str, **kwargs) -> ObjectProxy:
+    def http(url: str, **kwargs) -> ConsumedThing:
         """
         Create a HTTP client using the Thing Description (TD) available at the specified URL.
 
@@ -363,8 +365,8 @@ class ClientFactory:
 
         Returns
         -------
-        ObjectProxy
-            An `ObjectProxy` instance representing the remote Thing with HTTP protocol.
+        ConsumedThing
+            An `ConsumedThing` instance representing the remote Thing with HTTP protocol.
         """
         import httpx
 
@@ -382,7 +384,7 @@ class ClientFactory:
         connect_timeout = kwargs.get("connect_timeout", 10.0)
         request_timeout = kwargs.get("request_timeout", 60.0)
         verify_ssl = kwargs.get("verify_ssl", True)
-        ssl_context = kwargs.get("ssl_context", None)
+        ssl_context = kwargs.get("ssl_context")
         if ssl_context is None and isinstance(verify_ssl, str):
             ssl_context = ssl.create_default_context(cafile=verify_ssl)
         verify = ssl_context if ssl_context is not None else verify_ssl
@@ -460,7 +462,7 @@ class ClientFactory:
             protocol="http",
             thing_id=TD["id"],
         )
-        object_proxy = ObjectProxy(id, td=TD, logger=logger, security=security, **kwargs)
+        object_proxy = ConsumedThing(id, td=TD, logger=logger, security=security, **kwargs)
 
         for name in TD.get("properties", []):
             affordance = PropertyAffordance.from_TD(name, TD)
@@ -546,7 +548,7 @@ class ClientFactory:
         ssl_context: ssl.SSLContext | None = None,
         use_websocket: bool = False,
         **kwargs,
-    ) -> ObjectProxy:
+    ) -> ConsumedThing:
         """
         Create an MQTT client against the specified broker for the specified thing ID.
 
@@ -580,8 +582,8 @@ class ClientFactory:
 
         Returns
         -------
-        ObjectProxy
-            An `ObjectProxy` instance representing the remote `Thing` with MQTT protocol.
+        ConsumedThing
+            An `ConsumedThing` instance representing the remote `Thing` with MQTT protocol.
 
         Raises
         ------
@@ -619,10 +621,10 @@ class ClientFactory:
         def on_connect(
             client: PahoMQTTClient,
             userdata: Any,
-            connect_flags: Any,
-            reason_code: list,
-            properties: dict[str, Any],
-        ) -> None:  # TODO fix signature
+            connect_flags: ConnectFlags,
+            reason_code: ReasonCode,
+            properties: Properties | None,
+        ) -> None:
             nonlocal qos
             client.subscribe(f"{thing_id}/#", qos=qos)
 
@@ -637,10 +639,10 @@ class ClientFactory:
             sync_client.username_pw_set(username=username, password=password)
         if ssl_context is not None:
             sync_client.tls_set_context(ssl_context)
-        elif kwargs.get("ca_certs", None):
-            sync_client.tls_set(ca_certs=kwargs.get("ca_certs", None))
-        setattr(sync_client, "on_connect", on_connect)
-        setattr(sync_client, "on_message", fetch_td)
+        elif kwargs.get("ca_certs"):
+            sync_client.tls_set(ca_certs=kwargs.get("ca_certs"))
+        sync_client.on_connect = on_connect
+        sync_client.on_message = fetch_td
         sync_client.connect(hostname, port)
         sync_client.loop_start()
 
@@ -665,7 +667,7 @@ class ClientFactory:
             transport="websockets" if use_websocket else "tcp",
         )
 
-        object_proxy = ObjectProxy(id=id, logger=logger, td=TD)
+        object_proxy = ConsumedThing(id=id, logger=logger, td=TD)
 
         for name in TD.get("properties", []):
             affordance = cast(PropertyAffordance, PropertyAffordance.from_TD(name, TD))
