@@ -603,9 +603,9 @@ def test_12_object_proxy_with_basic_auth(port: int) -> None:
             username="cliuser",
             password="clipass",
         )
-        assert len(object_proxy.td["security"]) > 0
-        assert security_scheme.name in object_proxy.td["security"]
-        assert security_scheme.name in object_proxy.td["securityDefinitions"]
+        assert len(object_proxy.TD["security"]) > 0
+        assert security_scheme.name in object_proxy.TD["security"]
+        assert security_scheme.name in object_proxy.TD["securityDefinitions"]
 
         assert object_proxy.read_property("max_intensity") == 16384
 
@@ -628,9 +628,9 @@ def test_13_object_proxy_with_apikey(port: int) -> None:
             url=td_endpoint,
             security=ClientAPIKeySecurity(value=apikey),
         )
-        assert len(object_proxy.td["security"]) > 0
-        assert security_scheme.name in object_proxy.td["security"]
-        assert object_proxy.td["securityDefinitions"][security_scheme.name] == {
+        assert len(object_proxy.TD["security"]) > 0
+        assert security_scheme.name in object_proxy.TD["security"]
+        assert object_proxy.TD["securityDefinitions"][security_scheme.name] == {
             "scheme": "apikey",
             "description": "API Key Authentication",
             "in": "header",
@@ -693,9 +693,9 @@ def test_14_object_proxy_with_oidc(port: int) -> None:
             url=td_endpoint,
             security=client_security,
         )
-        assert len(object_proxy.td["security"]) > 0
-        assert oidc_security.name in object_proxy.td["security"]
-        assert oidc_security.name in object_proxy.td["securityDefinitions"]
+        assert len(object_proxy.TD["security"]) > 0
+        assert oidc_security.name in object_proxy.TD["security"]
+        assert oidc_security.name in object_proxy.TD["securityDefinitions"]
 
         with pytest.raises(httpx.HTTPStatusError) as excinfo:
             ClientFactory.http(url=td_endpoint)

@@ -77,10 +77,10 @@ def test_04_valid_key(secured_thing: TestThing, apikey_scheme: tuple[APIKeySecur
     client.write_property("number_prop", 5)
     assert client.read_property("number_prop") == 5
     # the TD advertises the scheme the server enforces
-    assert client.td["security"] == [scheme.name]
-    assert client.td["securityDefinitions"][scheme.name]["scheme"] == "apikey"
-    assert client.td["securityDefinitions"][scheme.name]["in"] == "header"
-    assert client.td["securityDefinitions"][scheme.name]["name"] == scheme.name
+    assert client.TD["security"] == [scheme.name]
+    assert client.TD["securityDefinitions"][scheme.name]["scheme"] == "apikey"
+    assert client.TD["securityDefinitions"][scheme.name]["in"] == "header"
+    assert client.TD["securityDefinitions"][scheme.name]["name"] == scheme.name
 
 
 @pytest.mark.parametrize(
@@ -121,7 +121,7 @@ def test_08_auth_disabled():
     try:
         client = connect(thing)
         assert isinstance(client.read_property("number_prop"), (int, float))
-        assert client.td["security"] == ["nosec"]
-        assert "nosec" in client.td["securityDefinitions"]
+        assert client.TD["security"] == ["nosec"]
+        assert "nosec" in client.TD["securityDefinitions"]
     finally:
         stop_all_runs()
