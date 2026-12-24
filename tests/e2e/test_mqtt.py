@@ -306,10 +306,11 @@ async def test_05_share_and_cancel_subscription(
     asynch: bool,
 ):
     first, second, observed = [], [], []
-    subscription = object_proxy_mqtt.subscribe_event("test_event", first.append, asynch=asynch)
-    assert object_proxy_mqtt.subscribe_event("test_event", second.append, asynch=asynch) is subscription
-    # async listeners share one message queue, so only threaded ones can listen to several topics reliably
-    other = None if asynch else object_proxy_mqtt.observe_property("observable_list_prop", observed.append)
+    first_subscription = object_proxy_mqtt.subscribe_event("test_event", first.append, asynch=asynch)
+    second_subscription = object_proxy_mqtt.subscribe_event("test_event", second.append, asynch=asynch)
+    assert second_subscription.worker_id == first_subscription.worker_id
+    # async workers share one message queue, so only threaded ones can listen to several topics reliably
+    property_subscription = None if asynch else object_proxy_mqtt.observe_property("observable_list_prop", observed.append)
     await asyncio.sleep(3)
 
     await asyncio.to_thread(object_proxy_http.push_events)
@@ -320,14 +321,16 @@ async def test_05_share_and_cancel_subscription(
     assert len(first) == len(second)
     assert [value.data for value in observed] == ([] if asynch else [[1, 2, 3]])
 
-    subscription.cancel()
-    assert await asyncio.to_thread(subscription.stopped.wait, 5), "listener did not stop"
+    first_subscription.cancel()
+    assert second_subscription.active
+    second_subscription.cancel()
+    assert await asyncio.to_thread(second_subscription.stopped.wait, 5), "worker did not stop"
     received = len(first)
     await asyncio.to_thread(object_proxy_http.push_events)
     await asyncio.to_thread(object_proxy_http.write_property, "observable_list_prop", [4, 5, 6])
     await asyncio.sleep(3)
     assert len(first) == len(second) == received
-    if other:
+    if property_subscription:
         assert [value.data for value in observed] == [[1, 2, 3], [4, 5, 6]]
-        other.cancel()
-        assert await asyncio.to_thread(other.stopped.wait, 5), "listener did not stop"
+        property_subscription.cancel()
+        assert await asyncio.to_thread(property_subscription.stopped.wait, 5), "worker did not stop"

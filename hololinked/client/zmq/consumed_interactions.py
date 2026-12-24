@@ -1,9 +1,11 @@
 """Concrete implementation of ZMQ based consumed property, action or event."""
 
+import asyncio
 import traceback
 import uuid
 import warnings
 
+from copy import copy
 from typing import Any
 
 import structlog
@@ -13,7 +15,6 @@ from hololinked.client.abstractions import (
     ConsumedThingAction,
     ConsumedThingEvent,
     ConsumedThingProperty,
-    EventSubscription,
 )
 from hololinked.client.exceptions import ReplyNotArrivedError, raise_local_exception
 from hololinked.constants import Operations
@@ -34,7 +35,6 @@ from hololinked.server.zmq.message import (
     INVALID_MESSAGE,
     TIMEOUT,
     UNAUTHENTICATED,
-    EventMessage,
     ResponseMessage,
 )
 
@@ -484,7 +484,7 @@ class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):
         ConsumedThingEvent.__init__(self, resource=resource, logger=logger, owner_inst=owner_inst)
         ZMQConsumedAffordanceMixin.__init__(self, sync_client=None, async_client=None, **kwargs)  # type: ignore
 
-    def listen(self, form: Form, subscription: EventSubscription) -> None:
+    def listen(self, form: Form, worker_id: str) -> None:
         sync_event_client = EventConsumer(
             id=f"{self.resource.thing_id}|{self.resource.name}|sync|{uuid.uuid4().hex[:8]}",
             event_unique_identifier=f"{self.resource.thing_id}/{self.resource.name}",
@@ -492,20 +492,29 @@ class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):
             logger=self.logger,
         )
         sync_event_client.subscribe()
-        subscription.canceller = sync_event_client.stop_polling
+        self.set_cancel_worker(worker_id, sync_event_client.stop_polling)
         try:
-            while not subscription.interrupt.is_set():
+            while self.is_worker_active(worker_id):
                 try:
                     event_message = sync_event_client.receive(raise_interrupt_as_exception=True)
                     if not event_message:
                         continue
                     self._last_zmq_response = event_message
-                    event_data = self.parse_message(event_message=event_message, deserialize=subscription.deserialize)
-                    self.schedule_callbacks(
-                        callbacks=subscription.callbacks,
-                        event_data=event_data,
-                        concurrent=subscription.concurrent,
-                    )
+                    subscriptions = self.get_subscriptions(worker_id)
+                    if event_message.type in __error_message_types__:
+                        self.get_last_return_value(event_message, raise_exception=True)
+                    event_data = SSE()
+                    event_data.id = event_message.id
+                    event_data.raw = event_message.preserialized_payload.value or event_message.payload.serialize()
+                    event_data.data = event_data.raw
+                    deserialized = copy(event_data)
+                    if any(s.deserialize for s in subscriptions):
+                        try:
+                            deserialized.data = self.get_last_return_value(event_message, raise_exception=True)
+                        except Exception as ex:  # noqa: BLE001
+                            deserialized.error = ex
+                    for s in subscriptions:
+                        s.schedule_callbacks(copy(deserialized if s.deserialize else event_data))
                 except BreakLoop:
                     break
                 except Exception as ex:  # noqa: BLE001
@@ -516,7 +525,7 @@ class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):
         finally:
             sync_event_client.exit()
 
-    async def async_listen(self, form: Form, subscription: EventSubscription) -> None:
+    async def async_listen(self, form: Form, worker_id: str) -> None:
         async_event_client = AsyncEventConsumer(
             id=f"{self.resource.thing_id}|{self.resource.name}|async|{uuid.uuid4().hex[:8]}",
             event_unique_identifier=f"{self.resource.thing_id}/{self.resource.name}",
@@ -525,17 +534,30 @@ class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):
         )
         async_event_client.subscribe()
         try:
-            while True:
+            while self.is_worker_active(worker_id):
                 try:
                     event_message = await async_event_client.receive(raise_interrupt_as_exception=True)
                     if not event_message:
                         continue
                     self._last_zmq_response = event_message
-                    event_data = self.parse_message(event_message=event_message, deserialize=subscription.deserialize)
-                    await self.async_schedule_callbacks(
-                        callbacks=subscription.callbacks,
-                        event_data=event_data,
-                        concurrent=subscription.concurrent,
+                    subscriptions = self.get_subscriptions(worker_id)
+                    if event_message.type in __error_message_types__:
+                        self.get_last_return_value(event_message, raise_exception=True)
+                    event_data = SSE()
+                    event_data.id = event_message.id
+                    event_data.raw = event_message.preserialized_payload.value or event_message.payload.serialize()
+                    event_data.data = event_data.raw
+                    deserialized = copy(event_data)
+                    if any(s.deserialize for s in subscriptions):
+                        try:
+                            deserialized.data = self.get_last_return_value(event_message, raise_exception=True)
+                        except Exception as ex:  # noqa: BLE001
+                            deserialized.error = ex
+                    await asyncio.gather(
+                        *(
+                            s.async_schedule_callbacks(copy(deserialized if s.deserialize else event_data))
+                            for s in subscriptions
+                        )
                     )
                 except BreakLoop:
                     break
@@ -547,33 +569,6 @@ class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):
         finally:
             # see the note in listen() - the loop that polls the sockets is the one that closes them
             async_event_client.exit()
-
-    def parse_message(self, event_message: EventMessage, deserialize: bool = True) -> SSE:
-        """
-        Convert a ZMQ event message to the event object passed to the callbacks.
-
-        Error messages raise the exception they carry, even if `deserialize` is `False`.
-
-        Parameters
-        ----------
-        event_message: EventMessage
-            the received message
-        deserialize: bool
-            if `False`, `data` is the same as `raw`
-
-        Returns
-        -------
-        SSE
-            the event, whose `raw` is the preserialized payload if there is one, otherwise the serialized payload
-        """
-        event_data = SSE()
-        event_data.id = event_message.id
-        event_data.raw = event_message.preserialized_payload.value or event_message.payload.serialize()
-        if deserialize or event_message.type in __error_message_types__:
-            event_data.data = self.get_last_return_value(event_message, raise_exception=True)
-        else:
-            event_data.data = event_data.raw
-        return event_data
 
 
 class WriteMultipleProperties(ZMQAction):

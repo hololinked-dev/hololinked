@@ -1,7 +1,9 @@
 """Concrete implementation of HTTP based consumed property, action or event."""
 
+import asyncio
+
 from collections.abc import AsyncIterator, Iterator
-from copy import deepcopy
+from copy import copy, deepcopy
 from typing import Any
 
 import httpcore
@@ -14,12 +16,10 @@ from hololinked.client.abstractions import (
     ConsumedThingAction,
     ConsumedThingEvent,
     ConsumedThingProperty,
-    EventSubscription,
 )
 from hololinked.client.exceptions import raise_local_exception
 from hololinked.constants import Operations
 from hololinked.core import Thing
-from hololinked.core.utils import CrossLoopEvent
 from hololinked.metadata.wot.forms import Form
 from hololinked.metadata.wot.interaction_affordance import (
     ActionAffordance,
@@ -542,7 +542,7 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
             execution_timeout=execution_timeout,
         )
 
-    def listen(self, form: Form, subscription: EventSubscription) -> None:
+    def listen(self, form: Form, worker_id: str) -> None:
         serializer = Serializers.content_types.get(form.contentType or "application/json")
 
         try:
@@ -552,11 +552,19 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
                 headers=self._merge_auth_headers({"Accept": "text/event-stream"}),
             ) as resp:
                 resp.raise_for_status()
-                subscription.canceller = resp.close
-                for event in self.iter_events(resp, subscription.interrupt):
+                self.set_cancel_worker(worker_id, resp.close)
+                for event in self.iter_events(resp, worker_id):
                     try:
-                        event.data = serializer.loads(event.raw) if subscription.deserialize else event.raw
-                        self.schedule_callbacks(subscription.callbacks, event, subscription.concurrent)
+                        subscriptions = self.get_subscriptions(worker_id)
+                        event.data = event.raw
+                        deserialized = copy(event)
+                        if any(s.deserialize for s in subscriptions):
+                            try:
+                                deserialized.data = serializer.loads(event.raw)
+                            except Exception as ex:  # noqa: BLE001
+                                deserialized.error = ex
+                        for s in subscriptions:
+                            s.schedule_callbacks(copy(deserialized if s.deserialize else event))
                     except Exception as ex:  # noqa: BLE001
                         self.logger.error(f"Error processing SSE event: {ex}")
         except (httpx.ReadError, httpcore.ReadError):
@@ -565,7 +573,7 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
             # the subscription never came up
             self.logger.warning(f"event stream did not open before the read timeout elapsed - {self.resource.name}")
 
-    async def async_listen(self, form: Form, subscription: EventSubscription) -> None:
+    async def async_listen(self, form: Form, worker_id: str) -> None:
         serializer = Serializers.content_types.get(form.contentType or "application/json")
 
         try:
@@ -575,10 +583,22 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
                 headers=self._merge_auth_headers({"Accept": "text/event-stream"}),
             ) as resp:
                 resp.raise_for_status()
-                async for event in self.aiter_events(resp, subscription.interrupt):
+                async for event in self.aiter_events(resp, worker_id):
                     try:
-                        event.data = serializer.loads(event.raw) if subscription.deserialize else event.raw
-                        await self.async_schedule_callbacks(subscription.callbacks, event, subscription.concurrent)
+                        subscriptions = self.get_subscriptions(worker_id)
+                        event.data = event.raw
+                        deserialized = copy(event)
+                        if any(s.deserialize for s in subscriptions):
+                            try:
+                                deserialized.data = serializer.loads(event.raw)
+                            except Exception as ex:  # noqa: BLE001
+                                deserialized.error = ex
+                        await asyncio.gather(
+                            *(
+                                s.async_schedule_callbacks(copy(deserialized if s.deserialize else event))
+                                for s in subscriptions
+                            )
+                        )
                     except Exception as ex:  # noqa: BLE001
                         self.logger.error(f"Error processing SSE event: {ex}")
         except (httpx.ReadError, httpcore.ReadError):
@@ -587,16 +607,16 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
             # the subscription never came up
             self.logger.warning(f"event stream did not open before the read timeout elapsed - {self.resource.name}")
 
-    def iter_events(self, resp: httpx.Response, stop: CrossLoopEvent) -> Iterator[SSE]:
+    def iter_events(self, resp: httpx.Response, worker_id: str) -> Iterator[SSE]:
         """
-        Iterate events from an httpx streaming response until `stop` is set, the stream ends or it times out.
+        Iterate events from an httpx streaming response until the worker is cancelled, the stream ends or it times out.
 
         Parameters
         ----------
         resp: httpx.Response
             The HTTP response object to read events from
-        stop: CrossLoopEvent
-            The event which stops the iteration, checked before and after each read
+        worker_id: str
+            ID of the worker reading the events, checked before and after each read
 
         Yields
         ------
@@ -606,9 +626,9 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
         lines = resp.iter_lines()
         event = SSE()
         try:
-            while not stop.is_set():
+            while self.is_worker_active(worker_id):
                 line = next(lines, None)
-                if line is None or stop.is_set():
+                if line is None or not self.is_worker_active(worker_id):
                     break
                 if line:
                     # a blank line completes the event
@@ -622,16 +642,16 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
         except (httpx.ReadTimeout, httpcore.ReadTimeout):
             self.logger.warning(f"event stream timed out while idle - {self.resource.name}")
 
-    async def aiter_events(self, resp: httpx.Response, stop: CrossLoopEvent) -> AsyncIterator[SSE]:
+    async def aiter_events(self, resp: httpx.Response, worker_id: str) -> AsyncIterator[SSE]:
         """
-        Iterate events from an httpx streaming response until `stop` is set, the stream ends or it times out.
+        Iterate events from an httpx streaming response until the worker is cancelled, the stream ends or it times out.
 
         Parameters
         ----------
         resp: httpx.Response
             The HTTP response object to read events from
-        stop: CrossLoopEvent
-            The event which stops the iteration, checked before and after each read
+        worker_id: str
+            ID of the worker reading the events, checked before and after each read
 
         Yields
         ------
@@ -641,9 +661,9 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
         lines = resp.aiter_lines()
         event = SSE()
         try:
-            while not stop.is_set():
+            while self.is_worker_active(worker_id):
                 line = await anext(lines, None)
-                if line is None or stop.is_set():
+                if line is None or not self.is_worker_active(worker_id):
                     break
                 if line:
                     # a blank line completes the event

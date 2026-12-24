@@ -1,9 +1,11 @@
 """Concrete implementation of MQTT based consumed property or event."""
 
+import asyncio
 import contextlib
 import warnings
 
 from collections.abc import Callable
+from copy import copy
 from typing import Any
 
 import aiomqtt
@@ -88,7 +90,7 @@ class MQTTConsumer(ConsumedThingEvent):
     ) -> EventSubscription:  # noqa: D102
         if create_new_connection:
             warnings.warn(
-                "create_new_connection is not supported for MQTT, sharing the existing connection and subscription.",
+                "create_new_connection is not supported for MQTT, sharing the existing connection.",
                 category=UserWarning,
                 stacklevel=2,
             )
@@ -98,64 +100,72 @@ class MQTTConsumer(ConsumedThingEvent):
         if subscription.asynch:
             super().start_worker(form, subscription)
         else:
-            self.listen(form, subscription)  # paho delivers the messages in its own thread
+            self.listen(form, subscription.worker_id)  # paho delivers the messages in its own thread
 
-    def listen(self, form: Form, subscription: EventSubscription) -> None:
+    def listen(self, form: Form, worker_id: str) -> None:
         def on_topic_message(client: PahoMQTTClient, userdata, message: MQTTMessage):
-            if subscription.interrupt.is_set():
+            if not self.is_worker_active(worker_id):
                 return
             try:
-                event_data = self.parse_message(
-                    message=message,
-                    content_type=form.contentType,
-                    deserialize=subscription.deserialize,
-                )
-                self.schedule_callbacks(subscription.callbacks, event_data, subscription.concurrent)
+                subscriptions = self.get_subscriptions(worker_id)
+                event_data = SSE()
+                event_data.id = message.mid
+                event_data.raw = event_data.data = message.payload
+                deserialized = copy(event_data)
+                if any(s.deserialize for s in subscriptions):
+                    try:
+                        deserialized.data = self.deserialize_message(message, form.contentType)
+                    except Exception as ex:  # noqa: BLE001
+                        deserialized.error = ex
+                for s in subscriptions:
+                    s.schedule_callbacks(copy(deserialized if s.deserialize else event_data))
             except Exception as ex:
                 self.logger.error(f"Error handling MQTT message for topic {self.topic} - {ex}", exc_info=True)
 
         def remove_callback() -> None:
-            if subscription.stopped.is_set():
-                # cancelled again, the topic may have newer subscriptions so dont remove the callback
-                return
             self.sync_client.message_callback_remove(self.topic)
-            self.finish_worker(subscription)
+            self.finish_worker(worker_id)
 
-        subscription.canceller = remove_callback
+        self.set_cancel_worker(worker_id, remove_callback)
         self.sync_client.message_callback_add(self.topic, on_topic_message)
 
-    async def async_listen(self, form: Form, subscription: EventSubscription) -> None:
+    async def async_listen(self, form: Form, worker_id: str) -> None:
         # the client is shared by all consumers and stays connected
         with contextlib.suppress(aiomqtt.MqttReentrantError):
             await self.async_client.__aenter__()
         await self.async_client.subscribe(self.topic, qos=self.qos)
         try:
             async for message in self.async_client.messages:
-                if subscription.interrupt.is_set():
-                    break
                 if not message.topic.matches(self.topic):
                     continue
                 try:
-                    event_data = self.parse_message(
-                        message=message,
-                        content_type=form.contentType,
-                        deserialize=subscription.deserialize,
+                    subscriptions = self.get_subscriptions(worker_id)
+                    event_data = SSE()
+                    event_data.id = message.mid
+                    event_data.raw = event_data.data = message.payload  # ty: ignore[invalid-assignment]
+                    deserialized = copy(event_data)
+                    if any(s.deserialize for s in subscriptions):
+                        try:
+                            deserialized.data = self.deserialize_message(message, form.contentType)
+                        except Exception as ex:  # noqa: BLE001
+                            deserialized.error = ex
+                    await asyncio.gather(
+                        *(
+                            s.async_schedule_callbacks(copy(deserialized if s.deserialize else event_data))
+                            for s in subscriptions
+                        )
                     )
-                    await self.async_schedule_callbacks(subscription.callbacks, event_data, subscription.concurrent)
                 except Exception as ex:
                     self.logger.error(f"Error handling MQTT message for topic {self.topic} - {ex}", exc_info=True)
+                if not self.is_worker_active(worker_id):  # the callback may have swallowed the cancellation
+                    break
         finally:
             with contextlib.suppress(aiomqtt.MqttError):
                 await self.async_client.unsubscribe(self.topic)
 
-    def parse_message(
-        self,
-        message: MQTTMessage | aiomqtt.Message,
-        content_type: str | None = None,
-        deserialize: bool = True,
-    ) -> SSE:
+    def deserialize_message(self, message: MQTTMessage | aiomqtt.Message, content_type: str | None = None) -> Any:
         """
-        Convert a MQTT message to the event object passed to the callbacks.
+        Deserialize the payload of a MQTT message.
 
         Parameters
         ----------
@@ -163,27 +173,14 @@ class MQTTConsumer(ConsumedThingEvent):
             the received message
         content_type: str | None
             content type to assume if the message does not specify one, defaults to JSON
-        deserialize: bool
-            if `False`, `data` is the same as `raw`
 
         Returns
         -------
-        SSE
-            the event, whose `data` is the same as `raw` if it could not be deserialized
+        Any
+            the deserialized payload, or the payload as it is if there is no serializer for the content type
         """
-        event_data = SSE()
-        event_data.id = message.mid
-        # aiomqtt shares the type with publishing, received payloads are always bytes
-        event_data.raw = event_data.data = message.payload  # ty: ignore[invalid-assignment]
         content_type = getattr(message.properties, "ContentType", content_type or "application/json")
         serializer = Serializers.content_types.get(content_type, None)  # type: BaseSerializer | None
-        if deserialize and content_type and serializer:
-            try:
-                event_data.data = serializer.loads(event_data.raw)
-            except Exception as ex:
-                self.logger.error(
-                    f"Error deserializing MQTT message for topic {self.topic}, "
-                    + f"passing payload as it is. message - {ex}",
-                    exc_info=True,
-                )
-        return event_data
+        if content_type and serializer:
+            return serializer.loads(message.payload)
+        return message.payload
