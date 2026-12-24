@@ -6,9 +6,9 @@ from enum import StrEnum
 
 
 # types
-JSONSerializable = typing.Union[str, int, float, bool, None, typing.Dict[str, typing.Any], typing.List]
-JSON = typing.Dict[str, JSONSerializable]
-JSONSchemaType = typing.Dict[str, str | typing.Dict[str, typing.Any] | typing.List[typing.Dict[str, typing.Any]]]
+JSONSerializable = typing.Union[str, int, float, bool, None, dict[str, typing.Any], list]
+JSON = dict[str, JSONSerializable]
+JSONSchemaType = dict[str, str | dict[str, typing.Any] | list[dict[str, typing.Any]]]
 
 byte_types = (bytes, bytearray, memoryview)
 
@@ -68,6 +68,7 @@ class Operations(StrEnum):
     writeproperty = "writeproperty"
     deleteproperty = "deleteproperty"
     observeproperty = "observeproperty"
+    unobserveproperty = "unobserveproperty"
 
     readmultipleproperties = "readmultipleproperties"
     writemultipleproperties = "writemultipleproperties"
