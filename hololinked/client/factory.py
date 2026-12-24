@@ -37,7 +37,9 @@ from hololinked.utils import uuid_hex
 if TYPE_CHECKING:
     # aiomqtt is the `mqtt` extra, so only `ClientFactory.mqtt()` may import it - and it does, locally
     from paho.mqtt.client import Client as PahoMQTTClient
-    from paho.mqtt.client import MQTTMessage, MQTTProtocolVersion
+    from paho.mqtt.client import ConnectFlags, MQTTMessage, MQTTProtocolVersion
+    from paho.mqtt.properties import Properties
+    from paho.mqtt.reasoncodes import ReasonCode
 
 
 class ClientFactory:
@@ -619,10 +621,10 @@ class ClientFactory:
         def on_connect(
             client: PahoMQTTClient,
             userdata: Any,
-            connect_flags: Any,
-            reason_code: list,
-            properties: dict[str, Any],
-        ) -> None:  # TODO fix signature
+            connect_flags: ConnectFlags,
+            reason_code: ReasonCode,
+            properties: Properties | None,
+        ) -> None:
             nonlocal qos
             client.subscribe(f"{thing_id}/#", qos=qos)
 

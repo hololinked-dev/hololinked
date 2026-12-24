@@ -48,7 +48,7 @@ class BasicSecurityScheme(SecurityScheme):
 
     in_: str = Field(default="header", alias="in")
 
-    def build(  # ty: ignore[invalid-method-override]
+    def build(
         self,
         name: str = "basic",
         description: str = "HTTP Basic Authentication",
@@ -77,7 +77,7 @@ class APIKeySecurityScheme(SecurityScheme):
 
     in_: str = Field(default="header", alias="in")
 
-    def build(  # ty: ignore[invalid-method-override]
+    def build(
         self,
         name: str = "apikey",
         description: str = "API Key Authentication",

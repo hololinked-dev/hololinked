@@ -641,7 +641,10 @@ class ConsumedThing:
     @property
     def thing_id(self) -> str:
         """Thing ID this client is connected to."""
-        return self.TD.get("id", None)
+        value = self.TD.get("id", None)
+        if not value:
+            raise ValueError("Thing ID not found in Thing Description.")
+        return value
 
     @property
     def TD(self) -> dict[str, Any]:
