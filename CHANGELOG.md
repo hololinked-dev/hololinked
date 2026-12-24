@@ -12,13 +12,13 @@ Release date format is YYYY-MM-DD.
 
 # [v0.7.0] - 2026-11-29
 
-- API-first: register handlers on a produced Thing with `thing.properties[name].set_handler(fget, fset)` and `thing.actions[name].set_handler(func)`. `produce(impl=None)` succeeds without handlers, unhandled interactions raise `NotImplementedError` on use.
-- API key authentication for ZMQ: pass `security_schemes=[APIKeySecurity(...)]` to the ZMQ server and `security=APIKeySecurity(value=...)` to `ClientFactory.zmq()`. The key is sent in the message header as `authorization: apikey <value>`. Failed requests are answered with a new `UNAUTHENTICATED` message type and raise `PermissionError` on the client. Feature not ready for TCP connections.
-- Fixes naming in security schemes in Thing Description.
-- param is no longer packaged with a repository, its a dependency named `descriptorkit`. `hololinked.param` discontinued.
-- HTTP security schemes per property, action and event: `HTTPServer.add_property`, `add_action` and `add_event` accept `security_schemes` and `override_default_security`. The endpoint's schemes are accepted in addition to the server's, or instead of them with `override_default_security=True`. Endpoint security also covers the change-event route of an observable property and reading or writing multiple properties, and shows up in the forms of the Thing Description.
-- Adding a route on a path that already exists replaces the earlier route, previously the first route stayed active and the later handler never ran.
-- `OIDCSecurity` and `KeycloakOIDCSecurity` no longer default to the name `oidc-security`, a unique name is generated like for the other security schemes. Pass `name` to keep a stable name in the Thing Description. A security scheme name already used by a different security scheme is rejected when a route with endpoint level security is added.
+- Use functional handlers on a produced Thing (API-first) with `thing.properties[name].set_handler(fget, fset)` and `thing.actions[name].set_handler(func)`
+- API key authentication supported for ZMQ
+- Fixes naming in security schemes in Thing Description. The name could be `null` sometimes prior to this fix.
+- `param` is no longer packaged with a repository, its a dependency named `descriptorkit`. `hololinked.param` discontinued.
+- HTTP security schemes per property, action and event: `HTTPServer.add_property`, `add_action` and `add_event` accept `security_schemes` and `override_default_security`. The endpoint's schemes are accepted in addition to the server's, or instead of them with `override_default_security=True`.
+- `subscribe_event` and `observe_property` of the client return a subscription object, whose `cancel()` stops only the callbacks it was created with. Subscriptions to the same event share one connection, which is closed when the last one is cancelled. Pass `create_new_connection=True` to open another connection (not supported by MQTT). `unsubscribe_event` and `unobserve_property` still cancel all subscriptions.
+- Events passed to client callbacks have a new field `raw`, the payload as received in bytes. With `deserialize=False`, `data` is the same as `raw` for all protocols.
 
 # [v0.6.0] - 2026-11-23
 

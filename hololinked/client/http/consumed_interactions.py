@@ -1,6 +1,8 @@
 """Concrete implementation of HTTP based consumed property, action or event."""
 
 import asyncio
+import contextlib
+import socket
 
 from collections.abc import AsyncIterator, Iterator
 from copy import copy, deepcopy
@@ -552,7 +554,7 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
                 headers=self._merge_auth_headers({"Accept": "text/event-stream"}),
             ) as resp:
                 resp.raise_for_status()
-                self.set_cancel_worker(worker_id, resp.close)
+                self.set_cancel_worker(worker_id, lambda: self.interrupt_response(resp))
                 for event in self.iter_events(resp, worker_id):
                     try:
                         subscriptions = self.get_subscriptions(worker_id)
@@ -606,6 +608,24 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
         except (httpx.ReadTimeout, httpcore.ReadTimeout):
             # the subscription never came up
             self.logger.warning(f"event stream did not open before the read timeout elapsed - {self.resource.name}")
+
+    @staticmethod
+    def interrupt_response(resp: httpx.Response) -> None:
+        """
+        Close a streaming response while another thread is reading from it.
+
+        Parameters
+        ----------
+        resp: httpx.Response
+            The HTTP response object being read in another thread
+        """
+        # a blocked read wakes up only from a shutdown on Linux, and only from closing the socket on Windows
+        stream = resp.extensions.get("network_stream")
+        sock = stream.get_extra_info("socket") if stream else None
+        if sock:
+            with contextlib.suppress(OSError):  # already disconnected
+                sock.shutdown(socket.SHUT_RDWR)
+        resp.close()
 
     def iter_events(self, resp: httpx.Response, worker_id: str) -> Iterator[SSE]:
         """

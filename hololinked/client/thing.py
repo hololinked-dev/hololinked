@@ -494,15 +494,16 @@ class ConsumedThing:
             - when asynch is `False`, whether to thread each of the callbacks otherwise the callbacks will be executed serially.
             - when asynch is `True`, whether to create a new task for each callback otherwise the callbacks will be awaited serially.
         deserialize: bool
-            whether to deserialize the event data before passing it to the callbacks.
+            whether to deserialize the event data before passing it to the callbacks. If deserialization fails, the
+            error is logged and the callbacks are not called for that event.
         create_new_connection: bool
-            if `True`, open a separate event stream which can be cancelled independently, otherwise the callbacks are
-            added to the event stream that is already open, if any. Not supported by MQTT.
+            if `True`, open a new connection, otherwise reuse the one that is already open for this event, if any.
+            Threaded and asyncio subscriptions do not share a connection. Not supported by MQTT, which always uses a single connection for all subscriptions.
 
         Returns
         -------
         EventSubscription
-            the event stream feeding the callbacks, use its `cancel()` to stop it along with all callbacks sharing it.
+            a subscription object with metadata and a `cancel()` method to stop the subscription.
 
         Raises
         ------
@@ -523,7 +524,7 @@ class ConsumedThing:
 
     def unobserve_property(self, name: str) -> None:
         """
-        Unsubscribe to property from the served Thing specified by name.
+        Unsubscribe to property from the served Thing specified by name, cancelling all of its subscriptions.
 
         Parameters
         ----------
@@ -567,15 +568,16 @@ class ConsumedThing:
             - when asynch is `False`, whether to thread the callbacks otherwise the callbacks will be executed serially.
             - when asynch is `True`, whether to create a new task for each callback otherwise the callbacks will be awaited serially.
         deserialize: bool
-            whether to deserialize the event data before passing it to the callbacks.
+            whether to deserialize the event data before passing it to the callbacks. If deserialization fails, the
+            error is logged and the callbacks are not called for that event.
         create_new_connection: bool
-            if `True`, open a separate event stream which can be cancelled independently, otherwise the callbacks are
-            added to the event stream that is already open, if any. Not supported by MQTT.
+            if `True`, open a new connection, otherwise reuse the one that is already open for this event, if any.
+            Threaded and asyncio subscriptions do not share a connection. Not supported by MQTT.
 
         Returns
         -------
         EventSubscription
-            the event stream feeding the callbacks, use its `cancel()` to stop it along with all callbacks sharing it.
+            a subscription object with metadata and a `cancel()` method to stop the subscription.
 
         Raises
         ------
@@ -595,7 +597,7 @@ class ConsumedThing:
 
     def unsubscribe_event(self, name: str) -> None:
         """
-        Unsubscribe to event from served Thing specified by name.
+        Unsubscribe to event from served Thing specified by name, cancelling all of its subscriptions.
 
         Parameters
         ----------
