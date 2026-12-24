@@ -1,3 +1,4 @@
+import asyncio
 import time
 
 from typing import Any
@@ -263,3 +264,49 @@ class TestRPC_E2E:
     async def test_19_async_write_property(self, client, prop, payload):
         await client.async_write_property(prop, payload)
         assert await client.async_read_property(prop) == payload
+
+    def test_20_subscribe_event_share_and_cancel_event_stream(self, client: ConsumedThing):
+        first, second = [], []
+        first_subscription = client.subscribe_event("test_event", first.append)
+        second_subscription = client.subscribe_event("test_event", second.append)
+        assert second_subscription.worker is first_subscription.worker
+        time.sleep(3)
+        client.push_events()
+        time.sleep(3)
+        assert len(first) > 0, "No events received"
+        assert len(first) == len(second)
+
+        first_subscription.cancel()
+        received = len(first)
+        client.push_events()
+        time.sleep(3)
+        assert len(first) == received
+        assert len(second) > received, "cancelling one subscription stopped the other"
+
+        second_subscription.cancel()
+        assert second_subscription.stopped.wait(5), "worker did not stop"
+
+    @pytest.mark.parametrize("deserialize", [True, False])
+    async def test_21_subscribe_event_share_and_cancel_event_stream_async(
+        self,
+        client: ConsumedThing,
+        deserialize: bool,
+    ):
+        first, second = [], []
+        options = dict(asynch=True, deserialize=deserialize)
+        first_subscription = client.subscribe_event("test_event", first.append, **options)
+        second_subscription = client.subscribe_event("test_event", second.append, **options)
+        assert second_subscription.worker is first_subscription.worker
+        await asyncio.sleep(3)
+        await asyncio.to_thread(client.push_events)
+        await asyncio.sleep(3)
+        assert len(first) > 0, "No events received"
+        assert len(first) == len(second)
+        assert all(value.raw == b'"test data"' for value in first)
+        assert all(value.data == ("test data" if deserialize else value.raw) for value in first)
+
+        first_subscription.cancel()
+        assert second_subscription.active
+        second_subscription.cancel()
+        await asyncio.wait({first_subscription.worker}, timeout=5)
+        assert first_subscription.worker.cancelled()

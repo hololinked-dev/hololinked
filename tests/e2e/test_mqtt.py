@@ -223,9 +223,6 @@ async def test_02_observe_properties(
         assert res.data == prospective_values[index]
 
 
-# ── WebSocket transport tests ──────────────────────────────────────────────
-
-
 async def test_03_subscribe_event_websocket(
     object_proxy_http_ws: "ConsumedThing",
     object_proxy_mqtt_ws: "ConsumedThing",
@@ -300,3 +297,40 @@ async def test_04_observe_properties_websocket(
     object_proxy_mqtt_ws.unobserve_property(prop)
     for index, res in enumerate(result):
         assert res.data == prospective_values[index]
+
+
+@pytest.mark.parametrize("asynch", [False, True])
+async def test_05_share_and_cancel_subscription(
+    object_proxy_http: "ConsumedThing",
+    object_proxy_mqtt: "ConsumedThing",
+    asynch: bool,
+):
+    first, second, observed = [], [], []
+    first_subscription = object_proxy_mqtt.subscribe_event("test_event", first.append, asynch=asynch)
+    second_subscription = object_proxy_mqtt.subscribe_event("test_event", second.append, asynch=asynch)
+    assert second_subscription.worker_id == first_subscription.worker_id
+    # async workers share one message queue, so only threaded ones can listen to several topics reliably
+    property_subscription = None if asynch else object_proxy_mqtt.observe_property("observable_list_prop", observed.append)
+    await asyncio.sleep(3)
+
+    await asyncio.to_thread(object_proxy_http.push_events)
+    await asyncio.to_thread(object_proxy_http.write_property, "observable_list_prop", [1, 2, 3])
+    await asyncio.sleep(3)
+    assert len(first) > 0, "No events received"
+    # not checked against the pushed count, the server drops events if its publisher falls behind
+    assert len(first) == len(second)
+    assert [value.data for value in observed] == ([] if asynch else [[1, 2, 3]])
+
+    first_subscription.cancel()
+    assert second_subscription.active
+    second_subscription.cancel()
+    assert await asyncio.to_thread(second_subscription.stopped.wait, 5), "worker did not stop"
+    received = len(first)
+    await asyncio.to_thread(object_proxy_http.push_events)
+    await asyncio.to_thread(object_proxy_http.write_property, "observable_list_prop", [4, 5, 6])
+    await asyncio.sleep(3)
+    assert len(first) == len(second) == received
+    if property_subscription:
+        assert [value.data for value in observed] == [[1, 2, 3], [4, 5, 6]]
+        property_subscription.cancel()
+        assert await asyncio.to_thread(property_subscription.stopped.wait, 5), "worker did not stop"
