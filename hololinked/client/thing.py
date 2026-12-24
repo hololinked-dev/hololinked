@@ -9,6 +9,7 @@ from hololinked.client.abstractions import (
     ConsumedThingAction,
     ConsumedThingEvent,
     ConsumedThingProperty,
+    EventSubscription,
 )
 from hololinked.client.security import APIKeySecurity, BasicSecurity  # noqa: F401
 
@@ -82,7 +83,6 @@ class ConsumedThing:
         self._td = kwargs.get("td", {})  # type: dict[str, Any]
         self._allow_foreign_attributes = kwargs.get("allow_foreign_attributes", False)
         self._noblock_messages = {}  # type: dict[str, ConsumedThingAction | ConsumedThingProperty]
-        self._schema_validator = kwargs.get("schema_validator")
         self._security = kwargs.get("security")  # type: BasicSecurity | APIKeySecurity | None
 
     def __getattribute__(self, name: str) -> Any:
@@ -475,7 +475,8 @@ class ConsumedThing:
         asynch: bool = False,
         concurrent: bool = False,
         deserialize: bool = True,
-    ) -> None:
+        create_new_connection: bool = False,
+    ) -> EventSubscription:
         """
         Observe a property specified by name from the served Thing for change events.
 
@@ -494,6 +495,14 @@ class ConsumedThing:
             - when asynch is `True`, whether to create a new task for each callback otherwise the callbacks will be awaited serially.
         deserialize: bool
             whether to deserialize the event data before passing it to the callbacks.
+        create_new_connection: bool
+            if `True`, open a separate event stream which can be cancelled independently, otherwise the callbacks are
+            added to the event stream that is already open, if any. Not supported by MQTT.
+
+        Returns
+        -------
+        EventSubscription
+            the event stream feeding the callbacks, use its `cancel()` to stop it along with all callbacks sharing it.
 
         Raises
         ------
@@ -503,12 +512,13 @@ class ConsumedThing:
         event = getattr(self, f"{name}_change_event", None)  # type: ConsumedThingEvent
         if not event:
             raise AttributeError(f"No change events for property {name} or property not found")
-        self.subscribe_event(
+        return self.subscribe_event(
             name=f"{name}_change_event",
             callbacks=callbacks,
             asynch=asynch,
             concurrent=concurrent,
             deserialize=deserialize,
+            create_new_connection=create_new_connection,
         )
 
     def unobserve_property(self, name: str) -> None:
@@ -537,8 +547,8 @@ class ConsumedThing:
         asynch: bool = False,
         concurrent: bool = False,
         deserialize: bool = True,
-        # create_new_connection: bool = False,
-    ) -> None:
+        create_new_connection: bool = False,
+    ) -> EventSubscription:
         """
         Subscribe to event specified by name.
 
@@ -558,6 +568,14 @@ class ConsumedThing:
             - when asynch is `True`, whether to create a new task for each callback otherwise the callbacks will be awaited serially.
         deserialize: bool
             whether to deserialize the event data before passing it to the callbacks.
+        create_new_connection: bool
+            if `True`, open a separate event stream which can be cancelled independently, otherwise the callbacks are
+            added to the event stream that is already open, if any. Not supported by MQTT.
+
+        Returns
+        -------
+        EventSubscription
+            the event stream feeding the callbacks, use its `cancel()` to stop it along with all callbacks sharing it.
 
         Raises
         ------
@@ -567,15 +585,12 @@ class ConsumedThing:
         event = getattr(self, name, None)  # type: ConsumedThingEvent
         if not event:
             raise AttributeError(f"No event named {name}")
-        # TODO: fix the logic below to reuse connections when possible
-        # if not create_new_connection:
-        # see logic in tag v0.3.2
-        event.subscribe(
+        return event.subscribe(
             callbacks,
             asynch=asynch,
             concurrent=concurrent,
             deserialize=deserialize,
-            # create_new_connection=create_new_connection,
+            create_new_connection=create_new_connection,
         )
 
     def unsubscribe_event(self, name: str) -> None:

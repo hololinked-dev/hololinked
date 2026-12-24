@@ -27,15 +27,18 @@ SOFTWARE.
 """
 
 import asyncio
+import contextlib
 import threading
+import time
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import structlog
 
 from hololinked.constants import Operations
+from hololinked.core.utils import CrossLoopEvent
 from hololinked.metadata.wot import ActionAffordance, EventAffordance, PropertyAffordance
 from hololinked.metadata.wot.forms import Form
 from hololinked.utils import get_current_async_loop
@@ -354,6 +357,77 @@ class ConsumedThingProperty:  # noqa: D101 # Dont add class doc otherwise it wil
         raise NotImplementedError("implement property read_reply per protocol")
 
 
+@dataclass(eq=False)
+class EventSubscription:
+    """One open event stream and the callbacks it feeds."""
+
+    event: str
+    """event name"""
+    callbacks: list[Callable] = field(default_factory=list)
+    """callbacks invoked for each event"""
+    asynch: bool = False
+    """whether the listener is an asyncio task instead of a thread"""
+    concurrent: bool = False
+    """whether the callbacks run concurrently instead of one after the other"""
+    deserialize: bool = True
+    """whether the event payload is deserialized before it reaches the callbacks"""
+    worker: threading.Thread | asyncio.Task | None = None
+    """worker thread or asyncio task handling the event, None if the protocol client delivers events by itself"""
+    canceller: Callable[[], None] | None = None
+    """unblocks the worker, supplied by the listener or by `ConsumedThingEvent.subscribe()`"""
+    created_at: float = field(default_factory=time.time)
+    """timestamp when the subscription was created"""
+    interrupt: CrossLoopEvent = field(default_factory=CrossLoopEvent)
+    """set to ask the listener to stop"""
+    stopped: threading.Event = field(default_factory=threading.Event)
+    """set once the listener has finished"""
+
+    def __post_init__(self) -> None:
+        self._lock = threading.Lock()
+
+    @property
+    def active(self) -> bool:
+        """Whether the stream is neither cancelled nor finished, waits for a cancellation in progress."""
+        with self._lock:
+            return not self.interrupt.is_set() and not self.stopped.is_set()
+
+    def add_callbacks(self, callbacks: list[Callable] | tuple[Callable, ...] | Callable) -> None:
+        """
+        Add callbacks to this stream.
+
+        Parameters
+        ----------
+        callbacks: list[Callable] | tuple[Callable, ...] | Callable
+            callback or callbacks to add
+
+        Raises
+        ------
+        TypeError
+            if a callback is a coroutine function but the listener is a thread, which cannot await it
+        """
+        new = list(callbacks) if isinstance(callbacks, (list, tuple)) else [callbacks]
+        if not self.asynch:
+            for callback in new:
+                if asyncio.iscoroutinefunction(callback):
+                    raise TypeError(
+                        f"{callback} is a coroutine function, but {self.event} is subscribed in threaded mode. "
+                        + "Use a normal function or subscribe with asynch=True."
+                    )
+        self.callbacks.extend(new)  # ty: ignore[invalid-argument-type]
+
+    def cancel(self) -> None:
+        """
+        Stop this stream, and thereby all callbacks sharing it.
+
+        Returns without waiting for the listener to finish, use `stopped` for that. Safe to call from any thread
+        and from within a callback.
+        """
+        # interrupt goes first, a listener woken up by the canceller must be able to tell it from a connection failure
+        with self._lock:
+            self.interrupt.set()
+            if self.canceller:
+                self.canceller()
+
 
 class ConsumedThingEvent:  # noqa: D101 # Dont add class doc otherwise it will conflict with __doc__ in slots
     # event subscription
@@ -388,9 +462,8 @@ class ConsumedThingEvent:  # noqa: D101 # Dont add class doc otherwise it will c
         self.resource = resource
         self.logger = logger
         self.owner_inst = owner_inst  # type: ConsumedThing
-        self._subscribed = {}
-        # self._sync_callbacks = []
-        # self._async_callbacks = []
+        self.subscriptions = []  # type: list[EventSubscription]
+        self._subscribe_lock = threading.Lock()  # only for subscribe() and unsubscribe(), so that they never overlap
 
     def subscribe(
         self,
@@ -398,10 +471,13 @@ class ConsumedThingEvent:  # noqa: D101 # Dont add class doc otherwise it will c
         asynch: bool = False,
         concurrent: bool = False,
         deserialize: bool = True,
-        # create_new_connection: bool = False,
-    ) -> None:
+        create_new_connection: bool = False,
+    ) -> EventSubscription:
         """
         Subscribe to the event.
+
+        The oldest open event stream is shared, subscribing again adds the callbacks to it unless a new connection
+        is requested.
 
         Parameters
         ----------
@@ -414,44 +490,133 @@ class ConsumedThingEvent:  # noqa: D101 # Dont add class doc otherwise it will c
             - threading - if `True`, each callback is called in a separate thread, if `False` they are called sequentially.
         deserialize: bool
             if `False`, event payload is passed to the callbacks as raw bytes, if `True` it is deserialized
+        create_new_connection: bool
+            if `True`, open another event stream even if there is one already
+
+        Returns
+        -------
+        EventSubscription
+            the event stream feeding the callbacks. The same object is returned for each call that shares the stream.
 
         Raises
         ------
         ValueError
-            if no form is found for the event subscription
+            if no form is found for the event subscription, or if the shared event stream is already open with
+            different options
+        TypeError
+            if a callback is a coroutine function and `asynch` is `False`
         """
         op = Operations.observeproperty if isinstance(self.resource, PropertyAffordance) else Operations.subscribeevent
         form = self.resource.retrieve_form(op, None)
-        cbs = (
-            callbacks
-            if isinstance(callbacks, list)
-            else list(callbacks)
-            if isinstance(callbacks, tuple)
-            else [callbacks]
-        )
-        # if not create_new_connection:
-        #   see tag v0.3.2 for logic
         if form is None:
             raise ValueError(f"No form found for {op} operation for {self.resource.name}")
-        if asynch:
-            get_current_async_loop().call_soon(
-                lambda: asyncio.create_task(self.async_listen(form, cbs, concurrent, deserialize))  # type: ignore
+        # raises already here if there is no running loop, before anything is registered
+        loop = asyncio.get_running_loop() if asynch else None
+        with self._subscribe_lock:
+            subscription = next((s for s in list(self.subscriptions) if s.active), None)
+            if subscription and not create_new_connection:
+                if (subscription.asynch, subscription.concurrent, subscription.deserialize) != (
+                    asynch,
+                    concurrent,
+                    deserialize,
+                ):
+                    raise ValueError(
+                        f"{self.resource.name} is already subscribed with asynch={subscription.asynch}, "
+                        + f"concurrent={subscription.concurrent}, deserialize={subscription.deserialize}. "
+                        + "Use the same options, unsubscribe first or set create_new_connection=True."
+                    )
+                if isinstance(subscription.worker, asyncio.Task) and subscription.worker.get_loop() is not loop:
+                    raise ValueError(
+                        f"{self.resource.name} is already subscribed in another event loop. "
+                        + "Unsubscribe first or set create_new_connection=True."
+                    )
+                subscription.add_callbacks(callbacks)
+                return subscription
+            subscription = EventSubscription(
+                event=self.resource.name,
+                asynch=asynch,
+                concurrent=concurrent,
+                deserialize=deserialize,
             )
-        else:
-            _thread = threading.Thread(
-                target=self.listen,
-                args=(form, cbs, concurrent, deserialize),
-                daemon=True,
-            )
-            _thread.start()
+            subscription.add_callbacks(callbacks)
+            self.subscriptions.append(subscription)
+            try:
+                self.start_worker(form, subscription)
+            except BaseException:
+                self.finish_worker(subscription)
+                raise
+            return subscription
 
     def unsubscribe(self) -> None:
-        """Unsubscribe from the event."""
-        self._subscribed.clear()
-        # self._sync_callbacks.clear()
-        # self._async_callbacks.clear()
+        """Unsubscribe from the event, cancelling all of its subscriptions."""
+        with self._subscribe_lock:
+            for subscription in list(self.subscriptions):
+                try:
+                    subscription.cancel()
+                except Exception as ex:
+                    self.logger.error(f"Error cancelling subscription to {subscription.event} - {ex}", exc_info=True)
 
-    def listen(self, form: Form, callbacks: list[Callable], concurrent: bool = True, deserialize: bool = True) -> None:
+    def start_worker(self, form: Form, subscription: EventSubscription) -> None:
+        """
+        Start listening to events in a thread or an asyncio task, as requested by the subscription.
+
+        Parameters
+        ----------
+        form: Form
+            form to use for event subscription
+        subscription: EventSubscription
+            the subscription to serve
+        """
+        if subscription.asynch:
+            loop = asyncio.get_running_loop()
+            task = loop.create_task(self.async_listen(form, subscription))
+
+            def cancel_task() -> None:
+                if loop.is_closed():  # the task will never run again
+                    self.finish_worker(subscription)
+                else:
+                    loop.call_soon_threadsafe(task.cancel)
+
+            # not a finally within the coroutine, which never runs if the task is cancelled before its first step
+            task.add_done_callback(
+                lambda task: self.finish_worker(subscription, None if task.cancelled() else task.exception())
+            )
+            subscription.worker = task
+            subscription.canceller = cancel_task
+        else:
+
+            def listen_in_thread() -> None:
+                try:
+                    self.listen(form, subscription)
+                except Exception as ex:  # noqa: BLE001
+                    self.finish_worker(subscription, ex)
+                else:
+                    self.finish_worker(subscription)
+
+            subscription.worker = threading.Thread(target=listen_in_thread, daemon=True)
+            subscription.worker.start()
+
+    def finish_worker(self, subscription: EventSubscription, ex: BaseException | None = None) -> None:
+        """
+        Remove a subscription whose listener has ended and mark it as stopped.
+
+        Does not interrupt a running listener, use `EventSubscription.cancel()` for that.
+
+        Parameters
+        ----------
+        subscription: EventSubscription
+            the subscription which was served
+        ex: BaseException | None
+            the exception that ended the listener, if any
+        """
+        # closing a connection under a blocked read can fail that read in many ways, only unexpected ones are logged
+        if ex and not subscription.interrupt.is_set():
+            self.logger.error(f"Event listener for {subscription.event} failed - {ex}", exc_info=ex)
+        with contextlib.suppress(ValueError):  # already finished
+            self.subscriptions.remove(subscription)
+        subscription.stopped.set()
+
+    def listen(self, form: Form, subscription: EventSubscription) -> None:
         """
         Listen to events and call the callbacks in threaded mode.
 
@@ -461,22 +626,13 @@ class ConsumedThingEvent:  # noqa: D101 # Dont add class doc otherwise it will c
         ----------
         form: Form
             form to use for event subscription
-        callbacks: list[Callable]
-            list of callbacks to call on event
-        concurrent: bool
-            whether to run each callback concurrently in a separate thread
-        deserialize: bool
-            whether to deserialize the event payload before passing to callbacks
+        subscription: EventSubscription
+            the subscription to serve. Implementations set the `canceller` and then
+            check `interrupt`, so that a cancellation while connecting is not lost.
         """
         raise NotImplementedError("implement listen per protocol")
 
-    async def async_listen(
-        self,
-        form: Form,
-        callbacks: list[Callable],
-        concurrent: bool = True,
-        deserialize: bool = True,
-    ) -> None:
+    async def async_listen(self, form: Form, subscription: EventSubscription) -> None:
         """
         Listen to events and call the callbacks.
 
@@ -486,12 +642,8 @@ class ConsumedThingEvent:  # noqa: D101 # Dont add class doc otherwise it will c
         ----------
         form: Form
             form to use for event subscription
-        callbacks: list[Callable]
-            list of callbacks to call on event
-        concurrent: bool
-            whether to run each callback concurrently as separate tasks
-        deserialize: bool
-            whether to deserialize the event payload before passing to callbacks
+        subscription: EventSubscription
+            the subscription to serve.
         """
         raise NotImplementedError("implement async_listen per protocol")
 
@@ -545,20 +697,26 @@ class ConsumedThingEvent:  # noqa: D101 # Dont add class doc otherwise it will c
             except Exception as ex:
                 self.logger.error(f"Error occurred in callback {cb} - {ex}", exc_info=True)
 
-    def add_callbacks(self, callbacks: list[Callable] | Callable, asynch: bool = False) -> None:
+    def add_callbacks(self, callbacks: list[Callable] | Callable) -> None:
         """
-        Add callbacks to the event.
+        Add callbacks to the oldest open event stream, whichever options it was opened with.
 
         Parameters
         ----------
-        *callbacks: list[Callable] | Callable
+        callbacks: list[Callable] | Callable
             callback or list of callbacks to add
+
+        Raises
+        ------
+        RuntimeError
+            if there is no open event stream
+        TypeError
+            if a callback is a coroutine function and the event stream is a threaded one
         """
-        # for logic, see tag v0.3.2
-        raise NotImplementedError(
-            "cannot add callbacks currrently to reuse event subscription."
-            + " Unsubscribe and resubscribe with new callbacks"
-        )
+        subscription = next((s for s in list(self.subscriptions) if s.active), None)
+        if subscription is None:
+            raise RuntimeError(f"No open subscription to {self.resource.name} to add callbacks to")
+        subscription.add_callbacks(callbacks)
 
 
 @dataclass
@@ -567,14 +725,16 @@ class SSE:
 
     event: str
     """event name, defaults to message"""
+    raw: bytes
+    """event payload as received, defaults to empty bytes"""
     data: Any
-    """event data, defaults to empty string"""
+    """deserialized event payload, same as `raw` if deserialization was not requested, defaults to None"""
     id: str | int | None
     """unique event id, defaults to None"""
     retry: int | None
     """reconnection time in milliseconds, defaults to None, currently unused."""
 
-    __slots__ = ("data", "event", "id", "retry")
+    __slots__ = ("data", "event", "id", "raw", "retry")
 
     def __init__(self) -> None:
         self.clear()
@@ -582,7 +742,8 @@ class SSE:
     def clear(self) -> None:
         """Reset to default/empty values."""
         self.event = "message"
-        self.data = ""
+        self.raw = b""
+        self.data = None
         self.id = None
         self.retry = None
 
@@ -593,12 +754,13 @@ class SSE:
         Returns
         -------
         dict[str, Any] | None
-            dictionary with keys - `event`, `data`, `id`, `retry` if event has data or id, None otherwise
+            dictionary with keys - `event`, `raw`, `data`, `id`, `retry` if event has a payload or id, None otherwise
         """
-        if not self.data and self.id is None:
+        if not self.raw and self.id is None:
             return None
         payload = {
             "event": self.event,
+            "raw": self.raw,
             "data": self.data,
             "id": self.id,
             "retry": self.retry,

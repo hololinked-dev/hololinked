@@ -184,6 +184,7 @@ def mock_consumer(topic: str | None):
 def test_unsubscribe_uses_form_topic():
     """unsubscribe() should use the topic from the form if available."""
     consumer = mock_consumer("custom/prop/topic")
+    consumer.subscribe(print)
     consumer.unsubscribe()
     consumer.sync_client.message_callback_remove.assert_called_once_with("custom/prop/topic")
 
@@ -191,5 +192,6 @@ def test_unsubscribe_uses_form_topic():
 def test_unsubscribe_falls_back_to_default_topic():
     """unsubscribe() should fall back to auto-generated topic when the form has no topic."""
     consumer = mock_consumer(None)
+    consumer.subscribe(print)
     consumer.unsubscribe()
     consumer.sync_client.message_callback_remove.assert_called_once_with("test-thing/custom_prop")

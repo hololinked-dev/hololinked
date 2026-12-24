@@ -1,3 +1,4 @@
+import asyncio
 import time
 
 from typing import Any
@@ -263,3 +264,42 @@ class TestRPC_E2E:
     async def test_19_async_write_property(self, client, prop, payload):
         await client.async_write_property(prop, payload)
         assert await client.async_read_property(prop) == payload
+
+    def test_20_subscribe_event_share_and_cancel_event_stream(self, client: ConsumedThing):
+        first, second = [], []
+        subscription = client.subscribe_event("test_event", first.append)
+        assert client.subscribe_event("test_event", second.append) is subscription
+        time.sleep(3)
+        client.push_events()
+        time.sleep(3)
+        assert len(first) > 0, "No events received"
+        assert len(first) == len(second)
+
+        subscription.cancel()
+        assert subscription.stopped.wait(5), "listener did not stop"
+        received = len(first)
+        client.push_events()
+        time.sleep(3)
+        assert len(first) == len(second) == received
+
+    @pytest.mark.parametrize("deserialize", [True, False])
+    async def test_21_subscribe_event_share_and_cancel_event_stream_async(
+        self,
+        client: ConsumedThing,
+        deserialize: bool,
+    ):
+        first, second = [], []
+        options = dict(asynch=True, deserialize=deserialize)
+        subscription = client.subscribe_event("test_event", first.append, **options)
+        assert client.subscribe_event("test_event", second.append, **options) is subscription
+        await asyncio.sleep(3)
+        await asyncio.to_thread(client.push_events)
+        await asyncio.sleep(3)
+        assert len(first) > 0, "No events received"
+        assert len(first) == len(second)
+        assert all(value.raw == b'"test data"' for value in first)
+        assert all(value.data == ("test data" if deserialize else value.raw) for value in first)
+
+        subscription.cancel()
+        await asyncio.wait({subscription.worker}, timeout=5)
+        assert subscription.worker.cancelled()

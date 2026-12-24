@@ -1,10 +1,6 @@
 """Concrete implementation of HTTP based consumed property, action or event."""
 
-import asyncio
-import contextlib
-import threading
-
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Iterator
 from copy import deepcopy
 from typing import Any
 
@@ -18,10 +14,12 @@ from hololinked.client.abstractions import (
     ConsumedThingAction,
     ConsumedThingEvent,
     ConsumedThingProperty,
+    EventSubscription,
 )
 from hololinked.client.exceptions import raise_local_exception
 from hololinked.constants import Operations
 from hololinked.core import Thing
+from hololinked.core.utils import CrossLoopEvent
 from hololinked.metadata.wot.forms import Form
 from hololinked.metadata.wot.interaction_affordance import (
     ActionAffordance,
@@ -544,15 +542,8 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
             execution_timeout=execution_timeout,
         )
 
-    def listen(
-        self,
-        form: Form,
-        callbacks: list[Callable],
-        concurrent: bool = True,
-        deserialize: bool = True,
-    ) -> None:
+    def listen(self, form: Form, subscription: EventSubscription) -> None:
         serializer = Serializers.content_types.get(form.contentType or "application/json")
-        callback_id = threading.get_ident()
 
         try:
             with self._sync_http_client.stream(
@@ -561,26 +552,11 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
                 headers=self._merge_auth_headers({"Accept": "text/event-stream"}),
             ) as resp:
                 resp.raise_for_status()
-                interrupting_event = threading.Event()
-                self._subscribed[callback_id] = (True, interrupting_event, resp)
-                event_data = SSE()
-                for line in self.iter_lines_interruptible(resp, interrupting_event):
+                subscription.canceller = resp.close
+                for event in self.iter_events(resp, subscription.interrupt):
                     try:
-                        if not self._subscribed.get(callback_id, (False, None))[0] or interrupting_event.is_set():
-                            # when value is popped, consider unsubscribed
-                            break
-
-                        if line == "":
-                            if not event_data.data:
-                                self.logger.warning(f"Received an invalid SSE event: {line}")
-                                continue
-                            if deserialize:
-                                event_data.data = serializer.loads(event_data.data.encode("utf-8"))
-                            self.schedule_callbacks(callbacks, event_data, concurrent)
-                            event_data = SSE()
-                            continue
-
-                        self.decode_chunk(line, event_data)
+                        event.data = serializer.loads(event.raw) if subscription.deserialize else event.raw
+                        self.schedule_callbacks(subscription.callbacks, event, subscription.concurrent)
                     except Exception as ex:  # noqa: BLE001
                         self.logger.error(f"Error processing SSE event: {ex}")
         except (httpx.ReadError, httpcore.ReadError):
@@ -589,15 +565,8 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
             # the subscription never came up
             self.logger.warning(f"event stream did not open before the read timeout elapsed - {self.resource.name}")
 
-    async def async_listen(
-        self,
-        form: Form,
-        callbacks: list[Callable],
-        concurrent: bool = True,
-        deserialize: bool = True,
-    ) -> None:
+    async def async_listen(self, form: Form, subscription: EventSubscription) -> None:
         serializer = Serializers.content_types.get(form.contentType or "application/json")
-        callback_id = asyncio.current_task().get_name()  # type: ignore
 
         try:
             async with self._async_http_client.stream(
@@ -606,26 +575,10 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
                 headers=self._merge_auth_headers({"Accept": "text/event-stream"}),
             ) as resp:
                 resp.raise_for_status()
-                interrupting_event = asyncio.Event()
-                self._subscribed[callback_id] = (True, interrupting_event, resp)
-                event_data = SSE()
-                async for line in self.aiter_lines_interruptible(resp, interrupting_event):
+                async for event in self.aiter_events(resp, subscription.interrupt):
                     try:
-                        if not self._subscribed.get(callback_id, (False, None))[0] or interrupting_event.is_set():
-                            # when value is popped, consider unsubscribed
-                            break
-
-                        if line == "":
-                            if not event_data.data:
-                                self.logger.warning(f"Received an invalid SSE event: {line}")
-                                continue
-                            if deserialize:
-                                event_data.data = serializer.loads(event_data.data.encode("utf-8"))
-                            await self.async_schedule_callbacks(callbacks, event_data, concurrent)
-                            event_data = SSE()
-                            continue
-
-                        self.decode_chunk(line, event_data)
+                        event.data = serializer.loads(event.raw) if subscription.deserialize else event.raw
+                        await self.async_schedule_callbacks(subscription.callbacks, event, subscription.concurrent)
                     except Exception as ex:  # noqa: BLE001
                         self.logger.error(f"Error processing SSE event: {ex}")
         except (httpx.ReadError, httpcore.ReadError):
@@ -634,81 +587,77 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
             # the subscription never came up
             self.logger.warning(f"event stream did not open before the read timeout elapsed - {self.resource.name}")
 
-    async def aiter_lines_interruptible(self, resp: httpx.Response, stop: asyncio.Event) -> AsyncIterator[str]:
+    def iter_events(self, resp: httpx.Response, stop: CrossLoopEvent) -> Iterator[SSE]:
         """
-        Yield lines from an httpx streaming response, but stop immediately when `stop` is set.
-
-        Works by racing the next __anext__() call against stop.wait().
+        Iterate events from an httpx streaming response until `stop` is set, the stream ends or it times out.
 
         Parameters
         ----------
         resp: httpx.Response
-            The HTTP response object to read lines from
-        stop: asyncio.Event
-            The event to wait on for stopping the iteration
+            The HTTP response object to read events from
+        stop: CrossLoopEvent
+            The event which stops the iteration, checked before and after each read
 
         Yields
         ------
-        str
-            The next line from the response, until stop is set or the stream ends
+        SSE
+            The next event, with its payload in `raw` and not deserialized yet
         """
-        it = resp.aiter_lines()
-        while not stop.is_set():
-            try:
-                next_line = asyncio.create_task(it.__anext__())  # type: ignore
-                stopper = asyncio.create_task(stop.wait())
-                done, _ = await asyncio.wait({next_line, stopper}, return_when=asyncio.FIRST_COMPLETED)
-
-                if stopper in done:
-                    next_line.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await next_line
+        lines = resp.iter_lines()
+        event = SSE()
+        try:
+            while not stop.is_set():
+                line = next(lines, None)
+                if line is None or stop.is_set():
                     break
+                if line:
+                    # a blank line completes the event
+                    self.update_event_data(line, event)
+                    continue
+                if event.raw:
+                    yield event
+                else:
+                    self.logger.warning(f"Received an invalid SSE event: {event}")
+                event = SSE()
+        except (httpx.ReadTimeout, httpcore.ReadTimeout):
+            self.logger.warning(f"event stream timed out while idle - {self.resource.name}")
 
-                stopper.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await stopper
-                yield next_line.result()
-
-            except (httpx.ReadTimeout, httpcore.ReadTimeout):
-                # the iterator is exhausted once it has raised, so there is nothing left to resume
-                self.logger.warning(f"event stream timed out while idle - {self.resource.name}")
-                break
-
-            except StopAsyncIteration:
-                # remote closed the stream
-                return
-
-    def iter_lines_interruptible(self, resp: httpx.Response, stop: threading.Event) -> Iterator[str]:
+    async def aiter_events(self, resp: httpx.Response, stop: CrossLoopEvent) -> AsyncIterator[SSE]:
         """
-        Iterate lines from an httpx streaming response, but stop immediately when `stop` is set.
+        Iterate events from an httpx streaming response until `stop` is set, the stream ends or it times out.
 
         Parameters
         ----------
         resp: httpx.Response
-            The HTTP response object to read lines from
-        stop: threading.Event
-            The event to wait on for stopping the iteration
+            The HTTP response object to read events from
+        stop: CrossLoopEvent
+            The event which stops the iteration, checked before and after each read
 
         Yields
         ------
-        str
-            The next line from the response, until stop is set or the stream ends
+        SSE
+            The next event, with its payload in `raw` and not deserialized yet
         """
-        it = resp.iter_lines()
-        # Using a dedicated stream scope inside the thread
-        while not stop.is_set():
-            try:
-                next_line = next(it)
-            except (httpx.ReadTimeout, httpcore.ReadTimeout):
-                # the iterator is exhausted once it has raised, so there is nothing left to resume
-                self.logger.warning(f"event stream timed out while idle - {self.resource.name}")
-                break
-            except StopIteration:
-                break
-            yield next_line
+        lines = resp.aiter_lines()
+        event = SSE()
+        try:
+            while not stop.is_set():
+                line = await anext(lines, None)
+                if line is None or stop.is_set():
+                    break
+                if line:
+                    # a blank line completes the event
+                    self.update_event_data(line, event)
+                    continue
+                if event.raw:
+                    yield event
+                else:
+                    self.logger.warning(f"Received an invalid SSE event: {event}")
+                event = SSE()
+        except (httpx.ReadTimeout, httpcore.ReadTimeout):
+            self.logger.warning(f"event stream timed out while idle - {self.resource.name}")
 
-    def decode_chunk(self, line: str, event_data: "SSE") -> None:
+    def update_event_data(self, line: str, event_data: "SSE") -> None:
         """
         Decode a single line of an SSE stream into the given SSE event_data object.
 
@@ -728,7 +677,7 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
         if field == "event":
             event_data.event = value or "message"
         elif field == "data":
-            event_data.data += value
+            event_data.raw += value.encode("utf-8")
         elif field == "id":
             event_data.id = value or None
         elif field == "retry":
@@ -736,13 +685,6 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
                 event_data.retry = int(value)
             except ValueError:
                 self.logger.warning(f"Invalid retry value: {value}")
-
-    def unsubscribe(self) -> None:
-        """Unsubscribe from the event."""
-        for callback_id, (subscribed, obj, resp) in list(self._subscribed.items()):
-            obj.set()
-            resp.close()
-        return super().unsubscribe()
 
 
 __all__ = [
