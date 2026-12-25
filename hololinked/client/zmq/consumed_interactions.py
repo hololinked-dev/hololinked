@@ -506,6 +506,9 @@ class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):
                     event_data = SSE()
                     event_data.id = event_message.id
                     event_data.raw = event_message.preserialized_payload.value or event_message.payload.serialize()
+                    event_data.content_type = (
+                        event_message.oneof_valid_payload.content_type or form.contentType or event_data.content_type
+                    )
                     event_data.data = event_data.raw
                     deserialized = copy(event_data)
                     if any(s.deserialize for s in subscriptions):
@@ -546,6 +549,9 @@ class ZMQEvent(ConsumedThingEvent, ZMQConsumedAffordanceMixin):
                     event_data = SSE()
                     event_data.id = event_message.id
                     event_data.raw = event_message.preserialized_payload.value or event_message.payload.serialize()
+                    event_data.content_type = (
+                        event_message.oneof_valid_payload.content_type or form.contentType or event_data.content_type
+                    )
                     event_data.data = event_data.raw
                     deserialized = copy(event_data)
                     if any(s.deserialize for s in subscriptions):
