@@ -545,8 +545,6 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
         )
 
     def listen(self, form: Form, worker_id: str) -> None:
-        serializer = Serializers.content_types.get(form.contentType or "application/json")
-
         try:
             with self._sync_http_client.stream(
                 method="GET",
@@ -559,6 +557,8 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
                     try:
                         subscriptions = self.get_subscriptions(worker_id)
                         event.data = event.raw
+                        event.content_type = form.contentType or event.content_type
+                        serializer = Serializers.content_types.get(event.content_type)
                         deserialized = copy(event)
                         if any(s.deserialize for s in subscriptions):
                             try:
@@ -576,8 +576,6 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
             self.logger.warning(f"event stream did not open before the read timeout elapsed - {self.resource.name}")
 
     async def async_listen(self, form: Form, worker_id: str) -> None:
-        serializer = Serializers.content_types.get(form.contentType or "application/json")
-
         try:
             async with self._async_http_client.stream(
                 method="GET",
@@ -589,6 +587,8 @@ class HTTPEvent(ConsumedThingEvent, HTTPConsumedAffordanceMixin):
                     try:
                         subscriptions = self.get_subscriptions(worker_id)
                         event.data = event.raw
+                        event.content_type = form.contentType or event.content_type
+                        serializer = Serializers.content_types.get(event.content_type)
                         deserialized = copy(event)
                         if any(s.deserialize for s in subscriptions):
                             try:

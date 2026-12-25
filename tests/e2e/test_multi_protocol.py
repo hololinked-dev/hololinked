@@ -100,17 +100,17 @@ def td2_endpoint(things: tuple[TestThing, TestThing], http_port: int) -> str:
 
 
 @pytest.fixture(scope="module")
-def object_proxy_thing1_http(td1_endpoint: str) -> "ConsumedThing":
+def consumed_thing_thing1_http(td1_endpoint: str) -> "ConsumedThing":
     return ClientFactory.http(url=td1_endpoint, ignore_TD_errors=True)
 
 
 @pytest.fixture(scope="module")
-def object_proxy_thing2_http(td2_endpoint: str) -> "ConsumedThing":
+def consumed_thing_thing2_http(td2_endpoint: str) -> "ConsumedThing":
     return ClientFactory.http(url=td2_endpoint, ignore_TD_errors=True)
 
 
 @pytest.fixture(scope="module")
-async def object_proxy_thing1_mqtt(
+async def consumed_thing_thing1_mqtt(
     mqtt_host: str,
     mqtt_port: int,
     mqtt_ssl: ssl.SSLContext,
@@ -128,7 +128,7 @@ async def object_proxy_thing1_mqtt(
 
 
 @pytest.fixture(scope="module")
-async def object_proxy_thing2_mqtt(
+async def consumed_thing_thing2_mqtt(
     mqtt_host: str,
     mqtt_port: int,
     mqtt_ssl: ssl.SSLContext,
@@ -146,7 +146,7 @@ async def object_proxy_thing2_mqtt(
 
 
 @pytest.fixture(scope="module")
-def object_proxy_thing1_zmq(things: tuple[TestThing, TestThing]) -> "ConsumedThing":
+def consumed_thing_thing1_zmq(things: tuple[TestThing, TestThing]) -> "ConsumedThing":
     thing1, _ = things
     return ClientFactory.zmq(
         access_point="IPC",
@@ -157,7 +157,7 @@ def object_proxy_thing1_zmq(things: tuple[TestThing, TestThing]) -> "ConsumedThi
 
 
 @pytest.fixture(scope="module")
-def object_proxy_thing2_zmq(things: tuple[TestThing, TestThing]) -> "ConsumedThing":
+def consumed_thing_thing2_zmq(things: tuple[TestThing, TestThing]) -> "ConsumedThing":
     _, thing2 = things
     return ClientFactory.zmq(
         access_point="IPC",
@@ -168,26 +168,34 @@ def object_proxy_thing2_zmq(things: tuple[TestThing, TestThing]) -> "ConsumedThi
 
 
 async def test_01_rw_properties(
-    object_proxy_thing1_http: "ConsumedThing",
-    object_proxy_thing1_zmq: "ConsumedThing",
-    object_proxy_thing2_http: "ConsumedThing",
-    object_proxy_thing2_zmq: "ConsumedThing",
+    consumed_thing_thing1_http: "ConsumedThing",
+    consumed_thing_thing1_zmq: "ConsumedThing",
+    consumed_thing_thing2_http: "ConsumedThing",
+    consumed_thing_thing2_zmq: "ConsumedThing",
 ):
-    assert object_proxy_thing1_http.read_property("string_prop") == object_proxy_thing1_zmq.read_property("string_prop")
-    assert object_proxy_thing2_http.read_property("string_prop") == object_proxy_thing2_zmq.read_property("string_prop")
+    assert consumed_thing_thing1_http.read_property("string_prop") == consumed_thing_thing1_zmq.read_property(
+        "string_prop"
+    )
+    assert consumed_thing_thing2_http.read_property("string_prop") == consumed_thing_thing2_zmq.read_property(
+        "string_prop"
+    )
 
-    object_proxy_thing1_http.write_property("string_prop", "newvalueone")
-    object_proxy_thing2_http.write_property("string_prop", "newvaluetwo")
-    assert object_proxy_thing1_zmq.read_property("string_prop") == "newvalueone"
-    assert object_proxy_thing2_zmq.read_property("string_prop") == "newvaluetwo"
-    assert object_proxy_thing1_http.read_property("string_prop") == object_proxy_thing1_zmq.read_property("string_prop")
-    assert object_proxy_thing2_http.read_property("string_prop") == object_proxy_thing2_zmq.read_property("string_prop")
+    consumed_thing_thing1_http.write_property("string_prop", "newvalueone")
+    consumed_thing_thing2_http.write_property("string_prop", "newvaluetwo")
+    assert consumed_thing_thing1_zmq.read_property("string_prop") == "newvalueone"
+    assert consumed_thing_thing2_zmq.read_property("string_prop") == "newvaluetwo"
+    assert consumed_thing_thing1_http.read_property("string_prop") == consumed_thing_thing1_zmq.read_property(
+        "string_prop"
+    )
+    assert consumed_thing_thing2_http.read_property("string_prop") == consumed_thing_thing2_zmq.read_property(
+        "string_prop"
+    )
 
 
 async def test_02_observe_properties(
-    object_proxy_thing1_http: "ConsumedThing",
-    object_proxy_thing1_mqtt: "ConsumedThing",
-    object_proxy_thing1_zmq: "ConsumedThing",
+    consumed_thing_thing1_http: "ConsumedThing",
+    consumed_thing_thing1_mqtt: "ConsumedThing",
+    consumed_thing_thing1_zmq: "ConsumedThing",
 ):
     observed_values_http = []
     observed_values_mqtt = []
@@ -202,13 +210,13 @@ async def test_02_observe_properties(
     def callback_mqtt(value):
         observed_values_mqtt.append(value)
 
-    object_proxy_thing1_http.observe_property("observable_readonly_prop", callbacks=callback_http)
-    object_proxy_thing1_zmq.observe_property("observable_readonly_prop", callbacks=callback_zmq)
-    object_proxy_thing1_mqtt.observe_property("observable_readonly_prop", callbacks=callback_mqtt)
+    consumed_thing_thing1_http.observe_property("observable_readonly_prop", callbacks=callback_http)
+    consumed_thing_thing1_zmq.observe_property("observable_readonly_prop", callbacks=callback_zmq)
+    consumed_thing_thing1_mqtt.observe_property("observable_readonly_prop", callbacks=callback_mqtt)
 
     total_events = 100
     for i in range(total_events):
-        object_proxy_thing1_zmq.read_property("observable_readonly_prop")
+        consumed_thing_thing1_zmq.read_property("observable_readonly_prop")
         time.sleep(0.02)  # cannot say how good the CI CD machiens are,
         # so let's give it some time to process events and not miss any of them
 
@@ -228,28 +236,28 @@ async def test_02_observe_properties(
         f"Expected around {total_events} events, got {len(observed_values_mqtt)} through MQTT client"
     )
 
-    object_proxy_thing1_http.unobserve_property("observable_readonly_prop")
-    object_proxy_thing1_zmq.unobserve_property("observable_readonly_prop")
-    object_proxy_thing1_mqtt.unobserve_property("observable_readonly_prop")
+    consumed_thing_thing1_http.unobserve_property("observable_readonly_prop")
+    consumed_thing_thing1_zmq.unobserve_property("observable_readonly_prop")
+    consumed_thing_thing1_mqtt.unobserve_property("observable_readonly_prop")
 
 
 async def test_03_invoke_action(
-    object_proxy_thing1_http: "ConsumedThing",
-    object_proxy_thing1_zmq: "ConsumedThing",
-    object_proxy_thing2_http: "ConsumedThing",
-    object_proxy_thing2_zmq: "ConsumedThing",
+    consumed_thing_thing1_http: "ConsumedThing",
+    consumed_thing_thing1_zmq: "ConsumedThing",
+    consumed_thing_thing2_http: "ConsumedThing",
+    consumed_thing_thing2_zmq: "ConsumedThing",
 ):
-    object_proxy_thing1_http.invoke_action("set_non_remote_number_prop", 10)
-    assert object_proxy_thing1_zmq.invoke_action("get_non_remote_number_prop") == 10
+    consumed_thing_thing1_http.invoke_action("set_non_remote_number_prop", 10)
+    assert consumed_thing_thing1_zmq.invoke_action("get_non_remote_number_prop") == 10
 
-    object_proxy_thing2_http.invoke_action("set_non_remote_number_prop", 20)
-    assert object_proxy_thing2_zmq.invoke_action("get_non_remote_number_prop") == 20
+    consumed_thing_thing2_http.invoke_action("set_non_remote_number_prop", 20)
+    assert consumed_thing_thing2_zmq.invoke_action("get_non_remote_number_prop") == 20
 
 
 async def test_04_subscribe_event(
-    object_proxy_thing2_http: "ConsumedThing",
-    object_proxy_thing2_mqtt: "ConsumedThing",
-    object_proxy_thing2_zmq: "ConsumedThing",
+    consumed_thing_thing2_http: "ConsumedThing",
+    consumed_thing_thing2_mqtt: "ConsumedThing",
+    consumed_thing_thing2_zmq: "ConsumedThing",
 ):
     observed_values_http = []
     observed_values_mqtt = []
@@ -264,16 +272,16 @@ async def test_04_subscribe_event(
     def callback_mqtt(value):
         observed_values_mqtt.append(value)
 
-    object_proxy_thing2_mqtt.subscribe_event("test_event", callback_mqtt)
-    object_proxy_thing2_zmq.subscribe_event("test_event", callback_zmq)
-    object_proxy_thing2_http.subscribe_event("test_event", callback_http)
+    consumed_thing_thing2_mqtt.subscribe_event("test_event", callback_mqtt)
+    consumed_thing_thing2_zmq.subscribe_event("test_event", callback_zmq)
+    consumed_thing_thing2_http.subscribe_event("test_event", callback_http)
 
     time.sleep(3)
 
     total_events = 10
 
     for i in range(total_events):
-        object_proxy_thing2_http.push_events(total_number_of_events=1)
+        consumed_thing_thing2_http.push_events(total_number_of_events=1)
         time.sleep(0.02)  # cannot say how good the CI CD machiens are,
         # so let's give it some time to process events and not miss any of them
 
@@ -293,6 +301,6 @@ async def test_04_subscribe_event(
         f"Expected {total_events} events, got {len(observed_values_zmq)} through ZMQ client"
     )
 
-    object_proxy_thing2_mqtt.unsubscribe_event("test_event")
-    object_proxy_thing2_zmq.unsubscribe_event("test_event")
-    object_proxy_thing2_http.unsubscribe_event("test_event")
+    consumed_thing_thing2_mqtt.unsubscribe_event("test_event")
+    consumed_thing_thing2_zmq.unsubscribe_event("test_event")
+    consumed_thing_thing2_http.unsubscribe_event("test_event")

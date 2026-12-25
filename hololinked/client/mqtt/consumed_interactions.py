@@ -111,10 +111,13 @@ class MQTTConsumer(ConsumedThingEvent):
                 event_data = SSE()
                 event_data.id = message.mid
                 event_data.raw = event_data.data = message.payload
+                event_data.content_type = (
+                    getattr(message.properties, "ContentType", None) or form.contentType or event_data.content_type
+                )
                 deserialized = copy(event_data)
                 if any(s.deserialize for s in subscriptions):
                     try:
-                        deserialized.data = self.deserialize_message(message, form.contentType)
+                        deserialized.data = self.deserialize_message(message, event_data.content_type)
                     except Exception as ex:  # noqa: BLE001
                         deserialized.error = ex
                 for s in subscriptions:
@@ -143,10 +146,13 @@ class MQTTConsumer(ConsumedThingEvent):
                     event_data = SSE()
                     event_data.id = message.mid
                     event_data.raw = event_data.data = message.payload  # ty: ignore[invalid-assignment]
+                    event_data.content_type = (
+                        getattr(message.properties, "ContentType", None) or form.contentType or event_data.content_type
+                    )
                     deserialized = copy(event_data)
                     if any(s.deserialize for s in subscriptions):
                         try:
-                            deserialized.data = self.deserialize_message(message, form.contentType)
+                            deserialized.data = self.deserialize_message(message, event_data.content_type)
                         except Exception as ex:  # noqa: BLE001
                             deserialized.error = ex
                     await asyncio.gather(
@@ -163,7 +169,7 @@ class MQTTConsumer(ConsumedThingEvent):
             with contextlib.suppress(aiomqtt.MqttError):
                 await self.async_client.unsubscribe(self.topic)
 
-    def deserialize_message(self, message: MQTTMessage | aiomqtt.Message, content_type: str | None = None) -> Any:
+    def deserialize_message(self, message: MQTTMessage | aiomqtt.Message, content_type: str) -> Any:
         """
         Deserialize the payload of a MQTT message.
 
@@ -171,16 +177,15 @@ class MQTTConsumer(ConsumedThingEvent):
         ----------
         message: MQTTMessage | aiomqtt.Message
             the received message
-        content_type: str | None
-            content type to assume if the message does not specify one, defaults to JSON
+        content_type: str
+            content type of the payload, taken from the message, else the form, else JSON
 
         Returns
         -------
         Any
             the deserialized payload, or the payload as it is if there is no serializer for the content type
         """
-        content_type = getattr(message.properties, "ContentType", content_type or "application/json")
         serializer = Serializers.content_types.get(content_type, None)  # type: BaseSerializer | None
-        if content_type and serializer:
+        if serializer:
             return serializer.loads(message.payload)
         return message.payload

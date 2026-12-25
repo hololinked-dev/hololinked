@@ -797,6 +797,8 @@ class SSE:
     """event name, defaults to message"""
     raw: bytes
     """event payload as received, defaults to empty bytes"""
+    content_type: str
+    """content type of the event payload's raw bytes, defaults to application/json"""
     data: Any
     """deserialized event payload, same as `raw` if deserialization was not requested, defaults to None"""
     error: Exception | None
@@ -806,7 +808,7 @@ class SSE:
     retry: int | None
     """reconnection time in milliseconds, defaults to None, currently unused."""
 
-    __slots__ = ("data", "error", "event", "id", "raw", "retry")
+    __slots__ = ("content_type", "data", "error", "event", "id", "raw", "retry")
 
     def __init__(self) -> None:
         self.clear()
@@ -815,6 +817,7 @@ class SSE:
         """Reset to default/empty values."""
         self.event = "message"
         self.raw = b""
+        self.content_type = "application/json"
         self.data = None
         self.error = None
         self.id = None
@@ -827,13 +830,15 @@ class SSE:
         Returns
         -------
         dict[str, Any] | None
-            dictionary with keys - `event`, `raw`, `data`, `error`, `id`, `retry` if event has a payload or id, None otherwise
+            dictionary with keys - `event`, `raw`, `content_type`, `data`, `error`, `id`, `retry` if event has a payload or
+            id, None otherwise
         """
         if not self.raw and self.id is None:
             return None
         payload = {
             "event": self.event,
             "raw": self.raw,
+            "content_type": self.content_type,
             "data": self.data,
             "error": self.error,
             "id": self.id,

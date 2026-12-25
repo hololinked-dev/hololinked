@@ -102,17 +102,17 @@ def td_endpoint_ws(thing_ws: TestThing, http_port: int) -> str:
 
 
 @pytest.fixture(scope="function")
-def object_proxy_http(td_endpoint: str) -> "ConsumedThing":
+def consumed_thing_http(td_endpoint: str) -> "ConsumedThing":
     return ClientFactory.http(url=td_endpoint, ignore_TD_errors=True)
 
 
 @pytest.fixture(scope="function")
-def object_proxy_http_ws(td_endpoint_ws: str) -> "ConsumedThing":
+def consumed_thing_http_ws(td_endpoint_ws: str) -> "ConsumedThing":
     return ClientFactory.http(url=td_endpoint_ws, ignore_TD_errors=True)
 
 
 @pytest.fixture(scope="function")
-async def object_proxy_mqtt(
+async def consumed_thing_mqtt(
     mqtt_host: str,
     mqtt_port: int,
     mqtt_ssl: ssl.SSLContext,
@@ -129,7 +129,7 @@ async def object_proxy_mqtt(
 
 
 @pytest.fixture(scope="function")
-async def object_proxy_mqtt_ws(
+async def consumed_thing_mqtt_ws(
     mqtt_ws_host: str,
     mqtt_ws_port: int,
     mqtt_ssl: ssl.SSLContext,
@@ -146,17 +146,17 @@ async def object_proxy_mqtt_ws(
     )
 
 
-async def test_01_subscribe_event(object_proxy_http: "ConsumedThing", object_proxy_mqtt: "ConsumedThing"):
+async def test_01_subscribe_event(consumed_thing_http: "ConsumedThing", consumed_thing_mqtt: "ConsumedThing"):
     results = []
 
     def cb(value: SSE):
         results.append(value)
 
-    object_proxy_mqtt.subscribe_event("test_event", cb)
+    consumed_thing_mqtt.subscribe_event("test_event", cb)
     await asyncio.sleep(3)
 
     for i in range(10):
-        object_proxy_http.push_events(total_number_of_events=1)
+        consumed_thing_http.push_events(total_number_of_events=1)
         await asyncio.sleep(1)
         if len(results) > 0:
             results.clear()
@@ -164,11 +164,11 @@ async def test_01_subscribe_event(object_proxy_http: "ConsumedThing", object_pro
     else:
         pytest.skip("No events received from server, probably due to OS level issues")
 
-    object_proxy_http.push_events()
+    consumed_thing_http.push_events()
     await asyncio.sleep(3)
     assert len(results) > 0, "No events received"
     assert abs(len(results) - 100) < 3, f"Expected 100 events, got {len(results)}"
-    object_proxy_mqtt.unsubscribe_event("test_event")
+    consumed_thing_mqtt.unsubscribe_event("test_event")
 
 
 @pytest.mark.parametrize(
@@ -193,8 +193,8 @@ async def test_01_subscribe_event(object_proxy_http: "ConsumedThing", object_pro
     ],
 )
 async def test_02_observe_properties(
-    object_proxy_http: "ConsumedThing",
-    object_proxy_mqtt: "ConsumedThing",
+    consumed_thing_http: "ConsumedThing",
+    consumed_thing_mqtt: "ConsumedThing",
     prop: str,
     prospective_values: Any,
     op: str,
@@ -207,36 +207,36 @@ async def test_02_observe_properties(
         result.append(value)
         attempt += 1
 
-    object_proxy_mqtt.observe_property(prop, cb)
+    consumed_thing_mqtt.observe_property(prop, cb)
     await asyncio.sleep(3)
     for value in prospective_values:
         if op == "read":
-            _ = object_proxy_http.read_property(prop)
+            _ = consumed_thing_http.read_property(prop)
         else:
-            object_proxy_http.write_property(prop, value)
+            consumed_thing_http.write_property(prop, value)
     for _ in range(20):
         if attempt == len(prospective_values):
             break
         await asyncio.sleep(0.1)
-    object_proxy_mqtt.unobserve_property(prop)
+    consumed_thing_mqtt.unobserve_property(prop)
     for index, res in enumerate(result):
         assert res.data == prospective_values[index]
 
 
 async def test_03_subscribe_event_websocket(
-    object_proxy_http_ws: "ConsumedThing",
-    object_proxy_mqtt_ws: "ConsumedThing",
+    consumed_thing_http_ws: "ConsumedThing",
+    consumed_thing_mqtt_ws: "ConsumedThing",
 ):
     results = []
 
     def cb(value: SSE):
         results.append(value)
 
-    object_proxy_mqtt_ws.subscribe_event("test_event", cb)
+    consumed_thing_mqtt_ws.subscribe_event("test_event", cb)
     await asyncio.sleep(3)
 
     for i in range(10):
-        object_proxy_http_ws.push_events(total_number_of_events=1)
+        consumed_thing_http_ws.push_events(total_number_of_events=1)
         await asyncio.sleep(1)
         if len(results) > 0:
             results.clear()
@@ -244,11 +244,11 @@ async def test_03_subscribe_event_websocket(
     else:
         pytest.skip("No events received via WebSocket, probably due to OS level issues")
 
-    object_proxy_http_ws.push_events()
+    consumed_thing_http_ws.push_events()
     await asyncio.sleep(3)
     assert len(results) > 0, "No events received via WebSocket"
     assert abs(len(results) - 100) < 3, f"Expected ~100 events via WebSocket, got {len(results)}"
-    object_proxy_mqtt_ws.unsubscribe_event("test_event")
+    consumed_thing_mqtt_ws.unsubscribe_event("test_event")
 
 
 @pytest.mark.parametrize(
@@ -269,8 +269,8 @@ async def test_03_subscribe_event_websocket(
     ],
 )
 async def test_04_observe_properties_websocket(
-    object_proxy_http_ws: "ConsumedThing",
-    object_proxy_mqtt_ws: "ConsumedThing",
+    consumed_thing_http_ws: "ConsumedThing",
+    consumed_thing_mqtt_ws: "ConsumedThing",
     prop: str,
     prospective_values: Any,
     op: str,
@@ -283,38 +283,40 @@ async def test_04_observe_properties_websocket(
         result.append(value)
         attempt += 1
 
-    object_proxy_mqtt_ws.observe_property(prop, cb)
+    consumed_thing_mqtt_ws.observe_property(prop, cb)
     await asyncio.sleep(3)
     for value in prospective_values:
         if op == "read":
-            _ = object_proxy_http_ws.read_property(prop)
+            _ = consumed_thing_http_ws.read_property(prop)
         else:
-            object_proxy_http_ws.write_property(prop, value)
+            consumed_thing_http_ws.write_property(prop, value)
     for _ in range(20):
         if attempt == len(prospective_values):
             break
         await asyncio.sleep(0.1)
-    object_proxy_mqtt_ws.unobserve_property(prop)
+    consumed_thing_mqtt_ws.unobserve_property(prop)
     for index, res in enumerate(result):
         assert res.data == prospective_values[index]
 
 
 @pytest.mark.parametrize("asynch", [False, True])
 async def test_05_share_and_cancel_subscription(
-    object_proxy_http: "ConsumedThing",
-    object_proxy_mqtt: "ConsumedThing",
+    consumed_thing_http: "ConsumedThing",
+    consumed_thing_mqtt: "ConsumedThing",
     asynch: bool,
 ):
     first, second, observed = [], [], []
-    first_subscription = object_proxy_mqtt.subscribe_event("test_event", first.append, asynch=asynch)
-    second_subscription = object_proxy_mqtt.subscribe_event("test_event", second.append, asynch=asynch)
+    first_subscription = consumed_thing_mqtt.subscribe_event("test_event", first.append, asynch=asynch)
+    second_subscription = consumed_thing_mqtt.subscribe_event("test_event", second.append, asynch=asynch)
     assert second_subscription.worker_id == first_subscription.worker_id
     # async workers share one message queue, so only threaded ones can listen to several topics reliably
-    property_subscription = None if asynch else object_proxy_mqtt.observe_property("observable_list_prop", observed.append)
+    property_subscription = (
+        None if asynch else consumed_thing_mqtt.observe_property("observable_list_prop", observed.append)
+    )
     await asyncio.sleep(3)
 
-    await asyncio.to_thread(object_proxy_http.push_events)
-    await asyncio.to_thread(object_proxy_http.write_property, "observable_list_prop", [1, 2, 3])
+    await asyncio.to_thread(consumed_thing_http.push_events)
+    await asyncio.to_thread(consumed_thing_http.write_property, "observable_list_prop", [1, 2, 3])
     await asyncio.sleep(3)
     assert len(first) > 0, "No events received"
     # not checked against the pushed count, the server drops events if its publisher falls behind
@@ -326,8 +328,8 @@ async def test_05_share_and_cancel_subscription(
     second_subscription.cancel()
     assert await asyncio.to_thread(second_subscription.stopped.wait, 5), "worker did not stop"
     received = len(first)
-    await asyncio.to_thread(object_proxy_http.push_events)
-    await asyncio.to_thread(object_proxy_http.write_property, "observable_list_prop", [4, 5, 6])
+    await asyncio.to_thread(consumed_thing_http.push_events)
+    await asyncio.to_thread(consumed_thing_http.write_property, "observable_list_prop", [4, 5, 6])
     await asyncio.sleep(3)
     assert len(first) == len(second) == received
     if property_subscription:

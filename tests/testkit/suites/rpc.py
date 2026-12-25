@@ -179,6 +179,7 @@ class TestRPC_E2E:
         time.sleep(3)
         assert len(results) > 0, "No events received"
         assert abs(len(results) - 100) < 3, f"Expected 100 events, got {len(results)}"
+        assert all(result.content_type == "application/json" for result in results)
         client.unsubscribe_event("test_event")
 
     @pytest.mark.parametrize(
