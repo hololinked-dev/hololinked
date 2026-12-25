@@ -14,6 +14,7 @@
 ### Planning
 
 - split plans into individual steps that can build on each other if possible, when involving code change crossing 500 lines.
+- make sure the steps logically follow the exposed problem - use subdivided steps if needed.
 
 ### Committing
 
