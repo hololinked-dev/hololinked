@@ -133,7 +133,7 @@ def td_endpoint(thing: OceanOpticsSpectrometer, port: int) -> str:
 
 
 @pytest.fixture(scope="function")
-def object_proxy(td_endpoint: str) -> "ConsumedThing":
+def consumed_thing(td_endpoint: str) -> "ConsumedThing":
     return ClientFactory.http(url=td_endpoint)
 
 
@@ -581,63 +581,63 @@ def test_10_forms_generation(session: requests.Session, td_endpoint: str) -> Non
             assert "op" in form
 
 
-async def test_11_object_proxy_basic(object_proxy: ConsumedThing) -> None:
-    assert isinstance(object_proxy, ConsumedThing)
-    assert object_proxy.test_echo("Hello World!") == "Hello World!"
-    assert await object_proxy.async_invoke_action("test_echo", "Hello World!") == "Hello World!"
-    assert object_proxy.read_property("max_intensity") == 16384
-    assert object_proxy.write_property("integration_time", 1200) is None
-    assert object_proxy.read_property("integration_time") == 1200
+async def test_11_consumed_thing_basic(consumed_thing: ConsumedThing) -> None:
+    assert isinstance(consumed_thing, ConsumedThing)
+    assert consumed_thing.test_echo("Hello World!") == "Hello World!"
+    assert await consumed_thing.async_invoke_action("test_echo", "Hello World!") == "Hello World!"
+    assert consumed_thing.read_property("max_intensity") == 16384
+    assert consumed_thing.write_property("integration_time", 1200) is None
+    assert consumed_thing.read_property("integration_time") == 1200
 
 
-def test_12_object_proxy_with_basic_auth(port: int) -> None:
+def test_12_consumed_thing_with_basic_auth(port: int) -> None:
     security_scheme = BcryptBasicSecurity(username="cliuser", password="clipass")
     with running_thing(
-        id_prefix="test-basic-auth-object-proxy",
+        id_prefix="test-basic-auth-consumed-thing",
         port=port,
         security_schemes=[security_scheme],
     ) as thing:
         td_endpoint = f"{hostname_prefix}:{port}/{thing.id}/resources/wot-td"
-        object_proxy = ClientFactory.http(
+        consumed_thing = ClientFactory.http(
             url=td_endpoint,
             username="cliuser",
             password="clipass",
         )
-        assert len(object_proxy.TD["security"]) > 0
-        assert security_scheme.name in object_proxy.TD["security"]
-        assert security_scheme.name in object_proxy.TD["securityDefinitions"]
+        assert len(consumed_thing.TD["security"]) > 0
+        assert security_scheme.name in consumed_thing.TD["security"]
+        assert security_scheme.name in consumed_thing.TD["securityDefinitions"]
 
-        assert object_proxy.read_property("max_intensity") == 16384
+        assert consumed_thing.read_property("max_intensity") == 16384
 
         with pytest.raises(httpx.HTTPStatusError) as excinfo:
             ClientFactory.http(url=td_endpoint)
         assert excinfo.value.response.status_code == 401
 
 
-def test_13_object_proxy_with_apikey(port: int) -> None:
+def test_13_consumed_thing_with_apikey(port: int) -> None:
     keyname = f"cli-test-apikey-{uuid_hex()}"
     apikey = APIKeySecurity(name=keyname).create(print_value=False)
     security_scheme = APIKeySecurity(name=keyname)
     with running_thing(
-        id_prefix="test-apikey-object-proxy",
+        id_prefix="test-apikey-consumed-thing",
         port=port,
         security_schemes=[security_scheme],
     ) as thing:
         td_endpoint = f"{hostname_prefix}:{port}/{thing.id}/resources/wot-td"
-        object_proxy = ClientFactory.http(
+        consumed_thing = ClientFactory.http(
             url=td_endpoint,
             security=ClientAPIKeySecurity(value=apikey),
         )
-        assert len(object_proxy.TD["security"]) > 0
-        assert security_scheme.name in object_proxy.TD["security"]
-        assert object_proxy.TD["securityDefinitions"][security_scheme.name] == {
+        assert len(consumed_thing.TD["security"]) > 0
+        assert security_scheme.name in consumed_thing.TD["security"]
+        assert consumed_thing.TD["securityDefinitions"][security_scheme.name] == {
             "scheme": "apikey",
             "description": "API Key Authentication",
             "in": "header",
             "name": security_scheme.name,
         }
 
-        assert object_proxy.read_property("max_intensity") == 16384
+        assert consumed_thing.read_property("max_intensity") == 16384
 
         with pytest.raises(httpx.HTTPStatusError) as excinfo:
             ClientFactory.http(url=td_endpoint)
@@ -653,7 +653,7 @@ class OIDCConfig(BaseModel):
     password: str
 
 
-def test_14_object_proxy_with_oidc(port: int) -> None:
+def test_14_consumed_thing_with_oidc(port: int) -> None:
     config_b64 = os.getenv("OIDC_TEST_CONFIG_1_B64")
     if not config_b64:
         pytest.skip("No OIDC config provided for the test, set OIDC_TEST_CONFIG_1_B64 env variable to run this test")
@@ -684,29 +684,29 @@ def test_14_object_proxy_with_oidc(port: int) -> None:
         client_secret=config.client_secret,
     )
     with running_thing(
-        id_prefix="test-oidc-object-proxy",
+        id_prefix="test-oidc-consumed-thing",
         port=port,
         security_schemes=[oidc_security],
     ) as thing:
         td_endpoint = f"{hostname_prefix}:{port}/{thing.id}/resources/wot-td"
-        object_proxy = ClientFactory.http(
+        consumed_thing = ClientFactory.http(
             url=td_endpoint,
             security=client_security,
         )
-        assert len(object_proxy.TD["security"]) > 0
-        assert oidc_security.name in object_proxy.TD["security"]
-        assert oidc_security.name in object_proxy.TD["securityDefinitions"]
+        assert len(consumed_thing.TD["security"]) > 0
+        assert oidc_security.name in consumed_thing.TD["security"]
+        assert oidc_security.name in consumed_thing.TD["securityDefinitions"]
 
         with pytest.raises(httpx.HTTPStatusError) as excinfo:
             ClientFactory.http(url=td_endpoint)
         assert excinfo.value.response.status_code == 401
         excinfo = None
 
-        assert object_proxy.read_property("max_intensity") == 16384
+        assert consumed_thing.read_property("max_intensity") == 16384
 
-        object_proxy._security.logout()  # to test logout functionality
+        consumed_thing._security.logout()  # to test logout functionality
         with pytest.raises(httpx.HTTPStatusError) as excinfo:
-            object_proxy.read_property("max_intensity")
+            consumed_thing.read_property("max_intensity")
         assert excinfo.value.response.status_code == 401
 
 

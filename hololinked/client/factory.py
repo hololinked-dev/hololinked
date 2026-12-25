@@ -23,7 +23,6 @@ from hololinked.client.security import (
     OAuthDirectAccessGrant,
 )
 from hololinked.client.thing import ConsumedThing
-from hololinked.constants import ZMQ_TRANSPORTS
 from hololinked.core import Thing
 from hololinked.metadata.wot.forms import Form
 from hololinked.metadata.wot.interaction_affordance import (
@@ -68,7 +67,7 @@ class ClientFactory:
     def zmq(
         server_id: str,
         thing_id: str,
-        access_point: str = ZMQ_TRANSPORTS.IPC,
+        access_point: str = "IPC",
         **kwargs,
     ) -> ConsumedThing:
         """
@@ -210,7 +209,7 @@ class ClientFactory:
         )
 
         # Fetch the TD
-        Thing.get_thing_model  # noqa: B018  # type: Action
+        Thing.get_thing_model  # ruff: ignore[useless-expression]  # type: Action
         FetchTDAffordance = Thing.get_thing_model.to_metadata()
         FetchTDAffordance.override_defaults(name="get_thing_description", thing_id=thing_id)
         FetchTD = ZMQAction(
@@ -229,7 +228,7 @@ class ClientFactory:
         )  # dict[str, Any]
 
         # create ConsumedThing
-        object_proxy = ConsumedThing(
+        consumed_thing = ConsumedThing(
             id=id,
             td=TD,
             logger=logger,
@@ -245,19 +244,19 @@ class ClientFactory:
                 resource=affordance,
                 sync_client=sync_zmq_client,
                 async_client=async_zmq_client,
-                owner_inst=object_proxy,
+                owner_inst=consumed_thing,
                 invokation_timeout=invokation_timeout,
                 execution_timeout=execution_timeout,
                 logger=logger,
             )
-            ClientFactory.add_property(object_proxy, consumed_property)
+            ClientFactory.add_property(consumed_thing, consumed_property)
             if hasattr(affordance, "observable") and affordance.observable:
                 consumed_observable = ZMQEvent(
                     resource=affordance,
-                    owner_inst=object_proxy,
+                    owner_inst=consumed_thing,
                     logger=logger,
                 )
-                ClientFactory.add_event(object_proxy, consumed_observable)
+                ClientFactory.add_event(consumed_thing, consumed_observable)
         # add actions
         for action in TD.get("actions", []):
             affordance = ActionAffordance.from_TD(action, TD)
@@ -265,39 +264,39 @@ class ClientFactory:
                 resource=affordance,
                 sync_client=sync_zmq_client,
                 async_client=async_zmq_client,
-                owner_inst=object_proxy,
+                owner_inst=consumed_thing,
                 invokation_timeout=invokation_timeout,
                 execution_timeout=execution_timeout,
                 logger=logger,
             )
-            ClientFactory.add_action(object_proxy, consumed_action)
+            ClientFactory.add_action(consumed_thing, consumed_action)
         # add events
         for event in TD.get("events", []):
             affordance = EventAffordance.from_TD(event, TD)
             consumed_event = ZMQEvent(
                 resource=affordance,
-                owner_inst=object_proxy,
+                owner_inst=consumed_thing,
                 logger=logger,
             )
-            ClientFactory.add_event(object_proxy, consumed_event)
+            ClientFactory.add_event(consumed_thing, consumed_event)
         # add top level form handlers (for ZMQ even if said form exists or not)
         for opname, ophandler in zip(
             ["_get_properties", "_set_properties"],
             [ReadMultipleProperties, WriteMultipleProperties],
         ):
             setattr(
-                object_proxy,
+                consumed_thing,
                 opname,
                 ophandler(
                     sync_client=sync_zmq_client,
                     async_client=async_zmq_client,
-                    owner_inst=object_proxy,
+                    owner_inst=consumed_thing,
                     invokation_timeout=invokation_timeout,
                     execution_timeout=execution_timeout,
                     logger=logger,
                 ),
             )
-        return object_proxy
+        return consumed_thing
 
     @staticmethod
     def http(url: str, **kwargs) -> ConsumedThing:
@@ -462,7 +461,7 @@ class ClientFactory:
             protocol="http",
             thing_id=TD["id"],
         )
-        object_proxy = ConsumedThing(id, td=TD, logger=logger, security=security, **kwargs)
+        consumed_thing = ConsumedThing(id, td=TD, logger=logger, security=security, **kwargs)
 
         for name in TD.get("properties", []):
             affordance = PropertyAffordance.from_TD(name, TD)
@@ -472,10 +471,10 @@ class ClientFactory:
                 async_client=req_rep_async_client,
                 invokation_timeout=invokation_timeout,
                 execution_timeout=execution_timeout,
-                owner_inst=object_proxy,
+                owner_inst=consumed_thing,
                 logger=logger,
             )
-            ClientFactory.add_property(object_proxy, consumed_property)
+            ClientFactory.add_property(consumed_thing, consumed_property)
             if affordance.observable:
                 consumed_event = HTTPEvent(
                     resource=affordance,
@@ -483,10 +482,10 @@ class ClientFactory:
                     async_client=sse_async_client,
                     invokation_timeout=invokation_timeout,
                     execution_timeout=execution_timeout,
-                    owner_inst=object_proxy,
+                    owner_inst=consumed_thing,
                     logger=logger,
                 )
-                ClientFactory.add_event(object_proxy, consumed_event)
+                ClientFactory.add_event(consumed_thing, consumed_event)
         for action in TD.get("actions", []):
             affordance = ActionAffordance.from_TD(action, TD)
             consumed_action = HTTPAction(
@@ -495,10 +494,10 @@ class ClientFactory:
                 async_client=req_rep_async_client,
                 invokation_timeout=invokation_timeout,
                 execution_timeout=execution_timeout,
-                owner_inst=object_proxy,
+                owner_inst=consumed_thing,
                 logger=logger,
             )
-            ClientFactory.add_action(object_proxy, consumed_action)
+            ClientFactory.add_action(consumed_thing, consumed_action)
         for event in TD.get("events", []):
             affordance = EventAffordance.from_TD(event, TD)
             consumed_event = HTTPEvent(
@@ -507,10 +506,10 @@ class ClientFactory:
                 async_client=sse_async_client,
                 invokation_timeout=invokation_timeout,
                 execution_timeout=execution_timeout,
-                owner_inst=object_proxy,
+                owner_inst=consumed_thing,
                 logger=logger,
             )
-            ClientFactory.add_event(object_proxy, consumed_event)
+            ClientFactory.add_event(consumed_thing, consumed_event)
         top_level_forms = [Form.from_TD(form) for form in TD.get("forms", [])]
         for opname, method, form_op in [
             ("_get_properties", Thing._get_properties, "readmultipleproperties"),
@@ -520,7 +519,7 @@ class ClientFactory:
             if form is None:
                 continue
             setattr(
-                object_proxy,
+                consumed_thing,
                 opname,
                 HTTPMultiplePropertiesAction(
                     method=method,
@@ -529,12 +528,12 @@ class ClientFactory:
                     async_client=req_rep_async_client,
                     invokation_timeout=invokation_timeout,
                     execution_timeout=execution_timeout,
-                    owner_inst=object_proxy,
+                    owner_inst=consumed_thing,
                     logger=logger,
                 ),
             )
 
-        return object_proxy
+        return consumed_thing
 
     @staticmethod
     def mqtt(
@@ -667,7 +666,7 @@ class ClientFactory:
             transport="websockets" if use_websocket else "tcp",
         )
 
-        object_proxy = ConsumedThing(id=id, logger=logger, td=TD)
+        consumed_thing = ConsumedThing(id=id, logger=logger, td=TD)
 
         for name in TD.get("properties", []):
             affordance = cast(PropertyAffordance, PropertyAffordance.from_TD(name, TD))
@@ -677,9 +676,9 @@ class ClientFactory:
                 resource=affordance,
                 qos=qos,
                 logger=logger,
-                owner_inst=object_proxy,
+                owner_inst=consumed_thing,
             )
-            ClientFactory.add_event(object_proxy, consumed_property)
+            ClientFactory.add_event(consumed_thing, consumed_property)
         for name in TD.get("events", []):
             affordance = cast(EventAffordance, EventAffordance.from_TD(name, TD))
             consumed_event = MQTTConsumer(
@@ -688,11 +687,11 @@ class ClientFactory:
                 resource=affordance,
                 qos=qos,
                 logger=logger,
-                owner_inst=object_proxy,
+                owner_inst=consumed_thing,
             )
-            ClientFactory.add_event(object_proxy, consumed_event)
+            ClientFactory.add_event(consumed_thing, consumed_event)
 
-        return object_proxy
+        return consumed_thing
 
     @staticmethod
     def add_action(client, action: ConsumedThingAction) -> None:
